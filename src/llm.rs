@@ -37,6 +37,8 @@ pub struct LlmClient {
     discovered: std::cell::OnceCell<String>,
     pub reasoning: String,
     pub cloud_usage: std::cell::RefCell<crate::responses::Usage>,
+    /// Requests that left this machine and were not reported to the user yet.
+    pub sent_out: std::cell::Cell<u32>,
     pub(crate) http: reqwest::Client,
     runtime: tokio::runtime::Runtime,
 }
@@ -125,6 +127,7 @@ impl LlmClient {
             discovered: Default::default(),
             reasoning: "none".into(),
             cloud_usage: Default::default(),
+            sent_out: Default::default(),
             http,
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
