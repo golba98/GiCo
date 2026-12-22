@@ -1,0 +1,268 @@
+files | list files
+    ls -la
+files | find all python files
+    find . -type f -name '*.py'
+files | find the largest files
+    find . -type f -printf '%s %p\n' | sort -rn | head -n 20
+files | find the 5 largest log files
+    find . -type f -name '*.log' -printf '%s %p\n' | sort -rn | head -n 5
+files | what is using port 3000
+    ss -lntup 'sport = :3000'
+files | show the running processes
+    ps aux --sort=-%cpu | head -15
+files | how many processes are running
+    ps -e -o pid= | wc -l
+files | install ripgrep
+    sudo apt install ripgrep
+files | install ripgrep and jq
+    sudo apt install ripgrep jq
+files | how much disk space is left
+    df -h
+files | show memory usage
+    free -h
+files | go home
+    cd {home}
+files | go to my downloads
+    cd {home}/Downloads
+files | go to my videos
+    cd {home}/Videos
+files | go to cold room
+    cd '{home}/files/cold room'
+files | show the last 10 errors
+    journalctl --no-pager -p err -n 10
+files | show the latest warnings from nginx.service
+    journalctl --no-pager -p warning -n 20 -u nginx.service
+files | show the cpu architecture
+    uname -m
+files | print the basename of the current directory
+    basename -- "$PWD"
+files | show the available space here
+    df -h .
+files | how much space does this directory use
+    du -sh .
+files | show the 5 largest files
+    find . -type f -printf '%s %p\0' | sort -z -nr | head -z -n 5 | tr '\0' '\n'
+files | show the 5 smallest files under "cold room"
+    find 'cold room' -type f -printf '%s %p\0' | sort -z -n | head -z -n 5 | tr '\0' '\n'
+files | count the total lines in all py files
+    find . -type f -name '*.py' -exec cat -- '{}' + | wc -l
+files | run the script tool.sh
+    ./tool.sh
+files | run the python script tool.py
+    python3 -- tool.py
+files | create a file called new.txt containing hello
+    printf '%s\n' hello > new.txt
+files | create a file called "new file.txt" containing "it's here"
+    printf '%s\n' 'it'\''s here' > 'new file.txt'
+files | create an empty file named empty.txt
+    touch -- empty.txt
+files | copy a.txt to b.txt
+    cp -- a.txt b.txt
+files | copy -dash.txt to "cold room/copy.txt"
+    cp -- ./-dash.txt 'cold room/copy.txt'
+files | join a.txt and numbers into both.txt
+    cat -- a.txt numbers > both.txt
+files | append hello to a.txt
+    printf '%s\n' hello >> a.txt
+files | collapse adjacent duplicates in a.txt
+    uniq -- a.txt
+files | show the first element of the array in data.json
+    jq -r '.[0]' -- data.json
+files | show the contents of a.txt
+    cat -- a.txt
+files | show the contents of -dash.txt
+    cat -- ./-dash.txt
+files | show the extension of a.txt
+    basename -- a.txt | awk -F . '{print $NF}'
+files | show the value of name in data.json
+    jq -r --arg key name '.[$key]' -- data.json
+files | count the lines in a.txt
+    wc -l < a.txt
+files | count the words in "cold room/it's π.csv"
+    wc -w < 'cold room/it'\''s π.csv'
+files | count the bytes in a.txt
+    wc -c < a.txt
+files | count the characters in a.txt
+    LC_ALL=C.UTF-8 wc -m < a.txt
+files | how many lines does a.txt have
+    (asks the model)
+files | count the unique lines in a.txt
+    (asks the model)
+files | show the first 3 lines of a.txt
+    head -n 3 -- a.txt
+files | show the last 3 lines of a.txt
+    tail -n 3 -- a.txt
+files | show the first 4 bytes of a.txt
+    head -c 4 -- a.txt
+files | show the first 4 characters of a.txt
+    python3 -c 'import sys; sys.stdout.write(sys.stdin.read(4))' < a.txt
+files | show the last 4 characters of a.txt
+    python3 -c 'import sys, collections; sys.stdout.write("".join(collections.deque(iter(lambda: sys.stdin.read(1), ""), maxlen=4)))' < a.txt
+files | show the second line of a.txt
+    sed -n '2p' -- a.txt
+files | show the third line of -dash.txt
+    sed -n '3p' -- ./-dash.txt
+files | show the second comma-separated field of "cold room/it's π.csv"
+    cut -d , -f 2 -- 'cold room/it'\''s π.csv'
+files | show the second tab-separated field of a.txt
+    cut -f 2 -- a.txt
+files | show the first pipe-separated field of a.txt
+    cut -d '|' -f 1 -- a.txt
+files | show the highest number in numbers
+    sort -nr -- numbers | head -n 1
+files | show the lowest number in numbers
+    sort -n -- numbers | head -n 1
+files | sort a.txt
+    sort -- a.txt
+files | sort numbers numerically
+    sort -n -- numbers
+files | sort numbers descending
+    sort -r -- numbers
+files | sort a.txt in reverse alphabetical order
+    sort -r -- a.txt
+files | write sorted lines from a.txt to sorted.txt
+    sort -- a.txt > sorted.txt
+files | write unique sorted lines from a.txt to sorted.txt
+    sort -u -- a.txt > sorted.txt
+files | write sorted lines from a.txt to numbers and overwrite the destination
+    sort -- a.txt > numbers
+files | sort a.txt numerically by the second comma-separated field descending
+    sort -t , -k 2,2nr -- a.txt
+files | sort a.txt by the first tab-separated field
+    python3 -c 'import os,sys; os.execvp("sort", ["sort", "-t", "\t", "-k", *sys.argv[1:]])' 1,1 -- a.txt
+files | show the nonempty lines of a.txt
+    grep -v -e '^$' -- a.txt
+files | show lines containing foo in a.txt
+    grep -F -e foo -- a.txt
+files | show lines matching the regex 'a.b' in a.txt
+    grep -E -e a.b -- a.txt
+files | show lines excluding foo in a.txt
+    grep -F -v -e foo -- a.txt
+files | count lines containing foo in a.txt
+    grep -F -c -e foo -- a.txt
+files | show the line numbers containing foo in a.txt
+    grep -F -n -e foo -- a.txt | cut -d : -f 1
+files | find files containing foo
+    grep -F -rl -e foo -- .
+files | find files containing the regex 'a.b' under "cold room"
+    grep -E -rl -e a.b -- 'cold room'
+files | find empty files
+    find . -type f -empty
+files | find symbolic links
+    find . -type l
+files | find files larger than 1000 bytes
+    find . -type f -size +1000c
+files | find files named a.txt
+    find . -type f -name a.txt
+files | find markdown files in the current directory
+    find . -maxdepth 1 -type f -name '*.md'
+files | find .txt files except a.txt
+    find . -type f -name '*.txt' ! -name a.txt
+files | find files named missing.txt under nowhere
+    (says) Search directory does not exist: nowhere
+files | show the contents of missing.txt
+    (says) Input file does not exist: missing.txt
+files | copy a.txt to numbers
+    (says) Destination numbers already exists. Specify a new path or whether to overwrite it.
+cargo | build this project
+    cargo build
+cargo | run this project
+    cargo run
+cargo | build and run this project
+    cargo build && cargo run
+cargo | run the tests
+    cargo test
+cargo | clean the build
+    cargo clean
+cargo | run this project in release mode
+    cargo run --release
+cargo | run this project -- --name "two words"
+    cargo run -- --name 'two words'
+cargo | git status
+    git status
+cargo | show my changes
+    git diff
+cargo | show the last 3 commits
+    git log --oneline -3
+cargo | show the last commit for src/main.rs
+    git log --oneline -1 -- src/main.rs
+npm | build this project
+    npm run build
+npm | run this project
+    npm run dev
+npm | build and run this project
+    npm run build && npm run dev
+npm | run the tests
+    npm test
+npm | clean the build
+    npm run clean
+npm | start the dev server
+    (says) No verified service launch procedure was found.
+python | build this project
+    python3 -m compileall -q .
+python | run this project
+    ./.venv/bin/python main.py
+python | run the tests
+    python3 -m pytest
+python | clean the build
+    find . -name '__pycache__' -type d -prune -exec rm -rf {} +
+pyproject | run this project
+    ./.venv/bin/radar
+cmake | build this project
+    cmake -S . -B build && cmake --build build
+cmake | run this project
+    cmake -S . -B build && cmake --build build && ./build/myapp
+cmake | build and run this project
+    cmake -S . -B build && cmake --build build && ./build/myapp
+cmake | run the tests
+    cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure
+cmake | clean the build
+    cmake --build build --target clean
+cmake built | build this project
+    cmake --build build
+cmake built | run this project
+    ./build/myapp
+cmake built | build and run this project
+    cmake --build build && ./build/myapp
+cmake built | run the tests
+    cmake --build build && ctest --test-dir build --output-on-failure
+cmake built | clean the build
+    cmake --build build --target clean
+make | build this project
+    make
+make | run this project
+    make run
+make | build and run this project
+    make && make run
+make | run the tests
+    make test
+make | clean the build
+    make clean
+go | build this project
+    go build ./...
+go | run this project
+    go run .
+go | build and run this project
+    go build . && go run .
+go | run the tests
+    go test ./...
+go | clean the build
+    go clean
+cpp | build this project
+    g++ *.cpp -o output
+cpp | run this project
+    g++ *.cpp -o output && ./output
+cpp nested | build this project
+    g++ $(find . -name '*.cpp' -not -path './build*/*' -not -path './.*') -o output
+cpp nested | run this project
+    g++ $(find . -name '*.cpp' -not -path './build*/*' -not -path './.*') -o output && ./output
+dotnet | build this project
+    (asks the model)
+dotnet | run this project
+    dotnet run --project App.csproj
+gradle | build this project
+    (asks the model)
+gradle | run this project
+    (asks the model)
+just | run this project
+    just run
