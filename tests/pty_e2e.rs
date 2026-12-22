@@ -870,6 +870,110 @@ fn pty_resizing_the_window_reaches_the_command() {
     assert_eq!(session.wait(), Some(0));
 }
 
+/// GiCo as a job of an interactive shell, the way people use it.
+fn spawn_job(dir: &Path, options: &str, command: &str) -> PtySession {
+    let mut cmd = CommandBuilder::new("bash");
+    cmd.args(["--norc", "--noprofile", "-i"]);
+    cmd.env("PS1", "PROMPT> ");
+    cmd.env("GICO_MOCK_COMMAND", command);
+    cmd.env("NO_COLOR", "1");
+    cmd.env("SHELL", "/bin/sh");
+    cmd.env("HISTFILE", "/dev/null");
+    cmd.cwd(dir);
+    let mut session = spawn_pty(cmd);
+    session.read_until("PROMPT> ", Duration::from_secs(5));
+    session.send(&format!(
+        "{} --no-cache {options} do the thing\r",
+        gico_bin()
+    ));
+    let preview = session.read_until("c cancel", Duration::from_secs(5));
+    assert!(preview.contains("↵ run"), "{preview:?}");
+    session.send("\r");
+    session
+}
+
+#[test]
+fn pty_ctrl_z_suspends_the_job_and_fg_resumes_it() {
+    let dir = fixture_dir();
+    let long = Duration::from_secs(5);
+    let mut session = spawn_job(
+        dir.path(),
+        "",
+        "stty -echo; echo READY; read line; stty echo; echo received:$line; exit 3",
+    );
+    let expect = |session: &PtySession, text: &str| {
+        let output = session.read_until(text, long);
+        assert!(output.contains(text), "wanted {text:?}, got {output:?}");
+    };
+    expect(&session, "READY");
+    for _ in 0..2 {
+        session.send("\x1a");
+        expect(&session, "Stopped");
+        expect(&session, "PROMPT> ");
+        // The shell has its own terminal back: it echoes and answers.
+        session.send("echo shell-$((40 + 2)); stty -a | grep -o ' echo '\r");
+        expect(&session, "shell-42");
+        expect(&session, " echo ");
+        expect(&session, "PROMPT> ");
+        session.send("fg\r");
+        expect(&session, "do the thing");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    // The command gets its own modes back: this is not echoed.
+    session.send("hello\r");
+    let output = session.read_until("received:hello", long);
+    assert!(output.contains("received:hello"), "{output:?}");
+    assert_eq!(output.matches("hello").count(), 1, "{output:?}");
+    session.read_until("c cancel", long);
+    session.send("c");
+    expect(&session, "PROMPT> ");
+    session.send("echo status-$?\r");
+    expect(&session, "status-3");
+    session.send("exit 0\r");
+    assert_eq!(session.wait(), Some(0));
+}
+
+#[test]
+fn pty_a_job_in_the_background_stops_when_it_needs_the_terminal() {
+    let dir = fixture_dir();
+    let long = Duration::from_secs(5);
+    let mut session = spawn_job(dir.path(), "", "echo READY; read line; echo received:$line");
+    let expect = |session: &PtySession, text: &str| {
+        let output = session.read_until(text, long);
+        assert!(output.contains(text), "wanted {text:?}, got {output:?}");
+    };
+    expect(&session, "READY");
+    session.send("\x1a");
+    expect(&session, "Stopped");
+    session.send("bg\r");
+    std::thread::sleep(Duration::from_millis(500));
+    session.send("jobs\r");
+    expect(&session, "Stopped");
+    session.send("fg\r");
+    std::thread::sleep(Duration::from_millis(300));
+    session.send("again\r");
+    expect(&session, "received:again");
+    session.send("exit 0\r");
+    assert_eq!(session.wait(), Some(0));
+}
+
+#[test]
+fn pty_ctrl_z_without_a_shell_to_return_to_does_not_freeze() {
+    let dir = fixture_dir();
+    let mut session = approve(
+        dir.path(),
+        &[],
+        "echo READY; read line; echo received:$line",
+    );
+    session.read_until("READY", Duration::from_secs(5));
+    session.send("\x1a");
+    std::thread::sleep(Duration::from_millis(500));
+    session.send("hello\r");
+    let output = session.read_until("received:hello", Duration::from_secs(5));
+    assert!(output.contains("received:hello"), "{output:?}");
+    assert_eq!(session.wait(), Some(0));
+}
+
 #[test]
 fn approved_commands_have_no_time_limit_by_default() {
     let help = std::process::Command::new(gico_bin())
@@ -881,4 +985,28 @@ fn approved_commands_have_no_time_limit_by_default() {
     let option = option.split("\n  -").next().unwrap();
     assert!(option.contains("no limit"), "{option}");
     assert!(!option.contains("3600"), "{option}");
+}
+
+#[test]
+fn pty_time_spent_suspended_does_not_count_towards_the_limit() {
+    let dir = fixture_dir();
+    let long = Duration::from_secs(5);
+    let mut session = spawn_job(
+        dir.path(),
+        "--exec-timeout 2",
+        "echo READY; read line; echo received:$line",
+    );
+    session.read_until("READY", long);
+    session.send("\x1a");
+    let output = session.read_until("Stopped", long);
+    assert!(output.contains("Stopped"), "{output:?}");
+    std::thread::sleep(Duration::from_millis(2500));
+    session.send("fg\r");
+    session.read_until("do the thing", long);
+    std::thread::sleep(Duration::from_millis(300));
+    session.send("hello\r");
+    let output = session.read_until("received:hello", long);
+    assert!(output.contains("received:hello"), "{output:?}");
+    session.send("exit 0\r");
+    assert_eq!(session.wait(), Some(0));
 }

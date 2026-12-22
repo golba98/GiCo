@@ -29,24 +29,7 @@ impl Observer {
             return;
         }
         self.next = Instant::now() + Duration::from_millis(500);
-        let members = std::fs::read_dir("/proc")
-            .into_iter()
-            .flatten()
-            .take(4096)
-            .flatten()
-            .filter_map(|entry| {
-                let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
-                let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
-                let pgid = stat
-                    .rsplit_once(')')?
-                    .1
-                    .split_whitespace()
-                    .nth(2)?
-                    .parse::<i32>()
-                    .ok()?;
-                (pgid == group).then_some(pid)
-            })
-            .collect::<Vec<_>>();
+        let members: Vec<u32> = group_members(group).into_iter().map(|(p, _)| p).collect();
         match &self.expectation {
             Readiness::Window(name) => {
                 let candidates = members
@@ -102,6 +85,24 @@ impl Observer {
             None => (false, "requested application readiness unverified".into()),
         }
     }
+}
+
+/// Processes in a group, each with its state letter from `/proc`.
+pub(super) fn group_members(group: libc::pid_t) -> Vec<(u32, char)> {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .take(4096)
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+            let state = fields.next()?.chars().next()?;
+            let pgid = fields.nth(1)?.parse::<libc::pid_t>().ok()?;
+            (pgid == group).then_some((pid, state))
+        })
+        .collect()
 }
 
 fn listener_in_group(members: &[u32], expected: Option<u16>) -> Option<u16> {

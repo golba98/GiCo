@@ -85,22 +85,134 @@ impl Drop for InterruptGuard {
     }
 }
 
-struct Foreground(libc::pid_t);
+/// The terminal while it is shared with an approved command. Only one process
+/// group can use it at a time, and Ctrl+C and Ctrl+Z reach only that group.
+struct Terminal {
+    ours: libc::pid_t,
+    /// Terminal modes as they were before the command.
+    modes: libc::termios,
+    /// Modes of a suspended command, put back when it continues.
+    suspended_modes: Option<libc::termios>,
+    lent: bool,
+    signals: libc::sigset_t,
+}
 
-impl Foreground {
-    fn current() -> Option<Self> {
-        if !std::io::stdin().is_terminal() {
-            return None;
+impl Terminal {
+    /// None unless GiCo has the terminal now.
+    fn current() -> io::Result<Option<Self>> {
+        let ours = unsafe { libc::getpgrp() };
+        if !io::stdin().is_terminal() || foreground_group() != ours {
+            return Ok(None);
         }
-        let parent_group = unsafe { libc::getpgrp() };
-        (unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) } == parent_group)
-            .then_some(Self(parent_group))
+        let modes = terminal_modes()?;
+        // GiCo shows stderr and changes terminal modes while the command has
+        // the terminal. SIGTTOU would stop GiCo for that.
+        let signals = unsafe {
+            let mut block = std::mem::zeroed();
+            let mut previous = std::mem::zeroed();
+            libc::sigemptyset(&mut block);
+            libc::sigaddset(&mut block, libc::SIGTTOU);
+            syscall(libc::sigprocmask(libc::SIG_BLOCK, &block, &mut previous))?;
+            previous
+        };
+        Ok(Some(Self {
+            ours,
+            modes,
+            suspended_modes: None,
+            lent: false,
+            signals,
+        }))
+    }
+
+    /// Hand the terminal to the command if the shell has given it to GiCo.
+    fn lend(&mut self, command: libc::pid_t) -> io::Result<()> {
+        if self.lent || foreground_group() != self.ours {
+            return Ok(());
+        }
+        if let Some(modes) = self.suspended_modes.take() {
+            set_terminal_modes(&modes)?;
+        }
+        set_foreground(command)?;
+        self.lent = true;
+        // It may have stopped because it could not use the terminal.
+        group::signal_process_group_id(command, libc::SIGCONT).map(drop)
+    }
+
+    fn take_back(&mut self) {
+        if self.lent {
+            let _ = set_foreground(self.ours);
+            self.lent = false;
+        }
+    }
+
+    /// The command was suspended. Suspend GiCo too, so the shell gets its
+    /// terminal back, and continue the command when the shell continues GiCo.
+    fn suspend(&mut self, command: libc::pid_t) -> io::Result<()> {
+        // Programs such as editors tidy up the terminal before they stop.
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < deadline
+            && super::readiness::group_members(command)
+                .iter()
+                .any(|(_, state)| !matches!(state, 'T' | 't' | 'Z' | 'X'))
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if self.lent {
+            self.suspended_modes = Some(terminal_modes()?);
+            self.take_back();
+            set_terminal_modes(&self.modes)?;
+        }
+        // SIGTSTP and never SIGSTOP: with no shell to return to, the kernel
+        // ignores SIGTSTP and the command simply goes on.
+        syscall(unsafe { libc::kill(0, libc::SIGTSTP) })?;
+        // GiCo stops here until `fg` or `bg`.
+        self.lend(command)?;
+        group::signal_process_group_id(command, libc::SIGCONT).map(drop)
     }
 }
 
-impl Drop for Foreground {
+impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = set_foreground(self.0);
+        self.take_back();
+        unsafe {
+            libc::sigprocmask(libc::SIG_SETMASK, &self.signals, std::ptr::null_mut());
+        }
+    }
+}
+
+fn foreground_group() -> libc::pid_t {
+    unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) }
+}
+
+fn terminal_modes() -> io::Result<libc::termios> {
+    unsafe {
+        let mut modes = std::mem::zeroed();
+        syscall(libc::tcgetattr(libc::STDIN_FILENO, &mut modes))?;
+        Ok(modes)
+    }
+}
+
+fn set_terminal_modes(modes: &libc::termios) -> io::Result<()> {
+    syscall(unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, modes) })
+}
+
+enum ChildState {
+    Running,
+    Stopped,
+    Ended(ExitStatus),
+}
+
+/// `Child::try_wait` cannot see that a command was suspended.
+fn child_state(pid: libc::pid_t) -> io::Result<ChildState> {
+    let mut status = 0;
+    match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG | libc::WUNTRACED) } {
+        0 => Ok(ChildState::Running),
+        -1 => match io::Error::last_os_error() {
+            error if error.kind() == io::ErrorKind::Interrupted => Ok(ChildState::Running),
+            error => Err(error),
+        },
+        _ if libc::WIFSTOPPED(status) => Ok(ChildState::Stopped),
+        _ => Ok(ChildState::Ended(ExitStatus::from_raw(status))),
     }
 }
 
@@ -294,8 +406,8 @@ pub(super) fn exec_process(
         return Ok(outcome(None, true, false, false, String::new(), 0));
     }
     command_builder.env_remove("OPENAI_API_KEY");
-    let foreground = Foreground::current();
-    let handoff = foreground.is_some();
+    let mut terminal = Terminal::current()?;
+    let handoff = terminal.is_some();
     command_builder
         .current_dir(cwd)
         .stdin(Stdio::inherit())
@@ -330,7 +442,11 @@ pub(super) fn exec_process(
     // Our copy of the command's side has to close, or its end never shows.
     drop(command_builder);
     let pgid = child.id() as libc::pid_t;
+    if let Some(terminal) = terminal.as_mut() {
+        terminal.lent = true;
+    }
     let start = Instant::now();
+    let mut suspended = Duration::ZERO;
     let mut reaped = false;
     let mut observer = readiness.map(super::readiness::Observer::new);
     let result = (|| {
@@ -340,16 +456,31 @@ pub(super) fn exec_process(
         };
         let (status, cancelled, timed_out) = loop {
             let cancelled = cancel.is_cancelled();
-            let timed_out = !cancelled && !timeout.is_zero() && start.elapsed() >= timeout;
+            let ran = start.elapsed().saturating_sub(suspended);
+            let timed_out = !cancelled && !timeout.is_zero() && ran >= timeout;
             if cancelled || timed_out {
                 group::signal_process_group_id(pgid, libc::SIGKILL)?;
                 let status = child.wait()?;
                 reaped = true;
                 break (status, cancelled, timed_out);
             }
-            if let Some(status) = child.try_wait()? {
-                reaped = true;
-                break (status, false, false);
+            match child_state(pgid)? {
+                ChildState::Ended(status) => {
+                    reaped = true;
+                    break (status, false, false);
+                }
+                ChildState::Stopped => {
+                    if let Some(terminal) = terminal.as_mut() {
+                        let since = Instant::now();
+                        terminal.suspend(pgid)?;
+                        suspended += since.elapsed();
+                    }
+                }
+                ChildState::Running => {}
+            }
+            // After `bg`, a later `fg` continues GiCo without stopping it first.
+            if let Some(terminal) = terminal.as_mut() {
+                terminal.lend(pgid)?;
             }
             if let Some(observer) = observer.as_mut() {
                 observer.check(pgid);
@@ -382,7 +513,7 @@ pub(super) fn exec_process(
         let _ = child.kill();
         let _ = child.wait();
     }
-    drop(foreground);
+    drop(terminal);
     result
 }
 
