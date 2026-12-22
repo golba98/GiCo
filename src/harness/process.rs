@@ -4,7 +4,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -50,10 +50,10 @@ impl ExecOutcome {
     }
 }
 
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" fn handle_interrupt(_: libc::c_int) {
-    INTERRUPTED.store(true, Ordering::Relaxed);
+    INTERRUPTS.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Scoped SIGINT handler for the CLI. Child processes restore the default at exec.
@@ -64,7 +64,7 @@ impl InterruptGuard {
         let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
         let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
         action.sa_sigaction = handle_interrupt as *const () as libc::sighandler_t;
-        INTERRUPTED.store(false, Ordering::Relaxed);
+        INTERRUPTS.store(0, Ordering::Relaxed);
         let result = unsafe {
             libc::sigemptyset(&mut action.sa_mask);
             libc::sigaction(libc::SIGINT, &action, &mut previous)
@@ -74,14 +74,14 @@ impl InterruptGuard {
     }
 
     pub(super) fn received() -> bool {
-        INTERRUPTED.load(Ordering::Relaxed)
+        INTERRUPTS.load(Ordering::Relaxed) > 0
     }
 }
 
 impl Drop for InterruptGuard {
     fn drop(&mut self) {
         unsafe { libc::sigaction(libc::SIGINT, &self.0, std::ptr::null_mut()) };
-        INTERRUPTED.store(false, Ordering::Relaxed);
+        INTERRUPTS.store(0, Ordering::Relaxed);
     }
 }
 
@@ -194,6 +194,40 @@ fn terminal_modes() -> io::Result<libc::termios> {
 
 fn set_terminal_modes(modes: &libc::termios) -> io::Result<()> {
     syscall(unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, modes) })
+}
+
+/// How long a command may take to clean up when GiCo ends it.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// A command that is being ended because of a timeout or a cancel.
+struct Stopping {
+    since: Instant,
+    timed_out: bool,
+    interrupts: usize,
+}
+
+impl Stopping {
+    fn begin(group: libc::pid_t, timed_out: bool) -> Self {
+        let _ = group::signal_process_group_id(group, libc::SIGTERM);
+        // A suspended program only sees the request once it continues.
+        let _ = group::signal_process_group_id(group, libc::SIGCONT);
+        Self {
+            since: Instant::now(),
+            timed_out,
+            interrupts: INTERRUPTS.load(Ordering::Relaxed),
+        }
+    }
+
+    /// The time is up, or Ctrl+C was pressed again.
+    fn out_of_patience(&self) -> bool {
+        self.since.elapsed() >= GRACE || INTERRUPTS.load(Ordering::Relaxed) > self.interrupts
+    }
+}
+
+fn is_running(group: libc::pid_t) -> bool {
+    super::readiness::group_members(group)
+        .iter()
+        .any(|(_, state)| !matches!(state, 'Z' | 'X'))
 }
 
 enum ChildState {
@@ -454,20 +488,15 @@ pub(super) fn exec_process(
             Some(stderr) => stderr,
             None => ErrorOutput::new(child.stderr.take().expect("piped stderr").into())?,
         };
-        let (status, cancelled, timed_out) = loop {
-            let cancelled = cancel.is_cancelled();
-            let ran = start.elapsed().saturating_sub(suspended);
-            let timed_out = !cancelled && !timeout.is_zero() && ran >= timeout;
-            if cancelled || timed_out {
-                group::signal_process_group_id(pgid, libc::SIGKILL)?;
-                let status = child.wait()?;
-                reaped = true;
-                break (status, cancelled, timed_out);
-            }
+        let mut stopping: Option<Stopping> = None;
+        let status = loop {
             match child_state(pgid)? {
                 ChildState::Ended(status) => {
                     reaped = true;
-                    break (status, false, false);
+                    break Some(status);
+                }
+                ChildState::Stopped if stopping.is_some() => {
+                    let _ = group::signal_process_group_id(pgid, libc::SIGCONT);
                 }
                 ChildState::Stopped => {
                     if let Some(terminal) = terminal.as_mut() {
@@ -482,8 +511,23 @@ pub(super) fn exec_process(
             if let Some(terminal) = terminal.as_mut() {
                 terminal.lend(pgid)?;
             }
-            if let Some(observer) = observer.as_mut() {
-                observer.check(pgid);
+            if let Some(stopping) = &stopping {
+                if stopping.out_of_patience() {
+                    // Fails for a program running as another user, such as sudo.
+                    if group::signal_process_group_id(pgid, libc::SIGKILL).is_err() {
+                        eprintln!("gico: no permission to stop the command, it is still running");
+                        reaped = true;
+                        break None;
+                    }
+                }
+            } else {
+                let ran = start.elapsed().saturating_sub(suspended);
+                let timed_out = !timeout.is_zero() && ran >= timeout;
+                if timed_out || cancel.is_cancelled() {
+                    stopping = Some(Stopping::begin(pgid, !cancel.is_cancelled()));
+                } else if let Some(observer) = observer.as_mut() {
+                    observer.check(pgid);
+                }
             }
             // The command heard about the new size before stderr had it.
             if on_terminal && stderr.follow_window_size() {
@@ -491,6 +535,13 @@ pub(super) fn exec_process(
             }
             stderr.forward(PAUSE)?;
         };
+        if let Some(stopping) = stopping.as_ref().filter(|_| status.is_some()) {
+            // The shell has ended. Its children get the rest of the time.
+            while is_running(pgid) && !stopping.out_of_patience() {
+                stderr.forward(PAUSE)?;
+            }
+            let _ = group::signal_process_group_id(pgid, libc::SIGKILL);
+        }
 
         // A program left in the background can hold stderr open after the end.
         let drain_start = Instant::now();
@@ -498,20 +549,28 @@ pub(super) fn exec_process(
             stderr.forward(Duration::from_millis(5))?;
         }
         let mut outcome = outcome(
-            Some(status),
-            cancelled,
-            timed_out,
+            status,
+            stopping.as_ref().is_some_and(|s| !s.timed_out),
+            stopping.as_ref().is_some_and(|s| s.timed_out),
             true,
             stderr.preview(),
             stderr.bytes.omitted_bytes(),
         );
         outcome.readiness = observer.map(super::readiness::Observer::finish);
+        // A program that was killed could not put the terminal back in order.
+        if let Some(terminal) = terminal.as_mut() {
+            if terminal.lent && (outcome.killed || outcome.exit_code.is_some_and(|c| c > 128)) {
+                terminal.take_back();
+                set_terminal_modes(&terminal.modes)?;
+            }
+        }
         Ok(outcome)
     })();
     if !reaped {
-        let _ = group::signal_process_group_id(pgid, libc::SIGKILL);
-        let _ = child.kill();
-        let _ = child.wait();
+        // Never wait for a program that GiCo is not allowed to end.
+        if group::signal_process_group_id(pgid, libc::SIGKILL).is_ok() {
+            let _ = child.wait();
+        }
     }
     drop(terminal);
     result

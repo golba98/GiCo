@@ -975,6 +975,69 @@ fn pty_ctrl_z_without_a_shell_to_return_to_does_not_freeze() {
 }
 
 #[test]
+fn pty_a_timeout_lets_the_command_clean_up_first() {
+    let dir = fixture_dir();
+    let mut session = approve(
+        dir.path(),
+        &["--exec-timeout", "1"],
+        "trap 'echo CLEANED_UP; exit 0' TERM; while :; do sleep 0.1; done",
+    );
+    let output = session.read_until("exit 124", Duration::from_secs(5));
+    assert!(output.contains("CLEANED_UP"), "{output:?}");
+    assert_eq!(session.wait(), Some(124));
+}
+
+#[test]
+fn pty_a_command_that_ignores_the_timeout_is_killed_with_all_its_children() {
+    let dir = fixture_dir();
+    let started = Instant::now();
+    let mut session = approve(
+        dir.path(),
+        &["--exec-timeout", "1"],
+        "trap '' TERM; stty -echo; (while :; do echo x >> alive; sleep 0.1; done) & wait; sleep 30",
+    );
+    let output = session.read_until("exit 124", Duration::from_secs(12));
+    assert!(output.contains("exit 124"), "{output:?}");
+    // One second of running, then five seconds to finish by itself.
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(6) && elapsed < Duration::from_secs(10),
+        "{elapsed:?}"
+    );
+    assert_eq!(session.wait(), Some(124));
+    let size = || std::fs::metadata(dir.path().join("alive")).unwrap().len();
+    let before = size();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(size(), before, "a child process is still running");
+}
+
+#[test]
+fn pty_a_killed_command_leaves_the_terminal_usable() {
+    let dir = fixture_dir();
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args([
+        "-c",
+        "before=$(stty -g); \"$@\"; test \"$before\" = \"$(stty -g)\" && echo TTY_RESTORED",
+        "fixture",
+        gico_bin(),
+        "--no-cache",
+        "--exec-timeout",
+        "1",
+        "do the thing",
+    ]);
+    cmd.env("GICO_MOCK_COMMAND", "stty raw -echo; echo READY; sleep 30");
+    cmd.env("NO_COLOR", "1");
+    cmd.env("SHELL", "/bin/sh");
+    cmd.cwd(dir.path());
+    let mut session = spawn_pty(cmd);
+    session.read_until("c cancel", Duration::from_secs(5));
+    session.send("\r");
+    let output = session.read_until("TTY_RESTORED", Duration::from_secs(5));
+    assert!(output.contains("TTY_RESTORED"), "{output:?}");
+    assert_eq!(session.wait(), Some(0));
+}
+
+#[test]
 fn approved_commands_have_no_time_limit_by_default() {
     let help = std::process::Command::new(gico_bin())
         .arg("--help")
@@ -1009,4 +1072,24 @@ fn pty_time_spent_suspended_does_not_count_towards_the_limit() {
     assert!(output.contains("received:hello"), "{output:?}");
     session.send("exit 0\r");
     assert_eq!(session.wait(), Some(0));
+}
+
+#[test]
+fn pty_a_second_interrupt_kills_a_command_that_does_not_stop() {
+    let dir = fixture_dir();
+    let mut session = approve(
+        dir.path(),
+        &[],
+        "trap '' TERM INT; echo READY; while :; do sleep 0.1; done",
+    );
+    session.read_until("READY", Duration::from_secs(5));
+    let gico = session.child.process_id().unwrap() as libc::pid_t;
+    let interrupt = || assert_eq!(unsafe { libc::kill(gico, libc::SIGINT) }, 0);
+    interrupt();
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(session.child.try_wait().unwrap().is_none());
+    let started = Instant::now();
+    interrupt();
+    assert_eq!(session.wait(), Some(130));
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
