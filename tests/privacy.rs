@@ -1,4 +1,5 @@
-//! What a model may see. Secrets are removed from everything that is sent.
+//! What a model may see. Secrets are removed from everything that is sent, and
+//! error output goes to OpenAI only if the user agrees.
 
 mod support;
 
@@ -6,6 +7,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
+    process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -320,4 +322,101 @@ fn file_excerpts_and_the_request_are_cleaned_too() {
     assert_eq!(received.len(), 2);
     assert!(received[0].contains("The site moved."));
     assert_no_secrets(&received);
+}
+
+#[test]
+fn openai_gets_error_output_only_after_a_yes() {
+    for agree in [false, true] {
+        let dir = folder();
+        let mut decisions = vec![shell("sh deploy.sh"), shell("echo finished")];
+        if agree {
+            decisions.insert(1, shell("sh deploy.sh --dry-run"));
+        }
+        let model = Model::start(&decisions);
+        let mut cmd = gico(dir.path(), &model, "openai");
+        cmd.arg("publish the site to staging");
+        let mut session = spawn_pty(cmd);
+        let shown = expect(&session, "c cancel");
+        assert!(shown.contains("sent to OpenAI (gpt-6-luna)"), "{shown:?}");
+        session.send("\r");
+        let asked = expect(&session, "y/N");
+        assert!(asked.contains("Send the error output to OpenAI (gpt-6-luna)"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(model.received().len(), 1, "sent before the user agreed");
+        session.send(if agree { "y\r" } else { "\r" });
+        let shown = expect(&session, "c cancel");
+        assert_eq!(shown.contains("sent to OpenAI"), agree, "{shown:?}");
+        assert_eq!(model.received().len(), 1 + usize::from(agree));
+        // The answer also holds for a refinement after the same failure.
+        session.send("r");
+        expect(&session, "Refine ›");
+        session.send("only say finished\r");
+        let shown = expect(&session, "echo finished");
+        assert!(!shown.contains("y/N"), "{shown:?}");
+        expect(&session, "c cancel");
+        session.send("c");
+        session.wait();
+        let received = model.received();
+        assert_eq!(received.len(), 2 + usize::from(agree));
+        for body in &received[1..] {
+            assert_eq!(body.contains("connecting to staging"), agree, "{body}");
+        }
+        assert!(received.last().unwrap().contains("only say finished"));
+        assert_no_secrets(&received);
+    }
+}
+
+fn run(dir: &Path, model: &Model, arguments: &[&str]) -> (String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_gico"))
+        .args(["--no-cache", "--backend", "openai"])
+        .args(arguments)
+        .current_dir(dir)
+        .env("GICO_TEST_OPENAI_ENDPOINT", &model.endpoint)
+        .env("HOME", dir)
+        .env("XDG_DATA_HOME", dir.join(".data"))
+        .env("XDG_CONFIG_HOME", dir.join(".settings"))
+        .env_remove("GICO_MOCK_COMMAND")
+        .env_remove("OPENAI_API_KEY")
+        .output()
+        .unwrap();
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn debug_shows_what_openai_was_sent() {
+    let dir = folder();
+    let model = Model::start(&[shell("sh deploy.sh")]);
+    let request = "publish the site with password=hunter2";
+    let (stdout, stderr) = run(dir.path(), &model, &["--debug", request]);
+    assert!(stdout.contains("sh deploy.sh"), "{stdout}");
+    assert!(stderr.contains("sent to OpenAI (gpt-6-luna)"), "{stderr}");
+    assert!(
+        stderr.contains("model input: Translate the user request"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("publish the site with"), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+}
+
+#[test]
+fn openai_is_only_named_when_something_was_sent() {
+    let dir = folder();
+    let model = Model::start(&[shell("sh deploy.sh")]);
+    let (stdout, stderr) = run(dir.path(), &model, &["list files in this directory"]);
+    assert!(stdout.contains("ls -la"), "{stdout}");
+    assert!(!stderr.contains("OpenAI"), "{stderr}");
+    assert!(model.received().is_empty());
+}
+
+#[test]
+fn a_removed_secret_is_pointed_out_in_the_suggestion() {
+    let dir = folder();
+    let model = Model::start(&[shell("sh deploy.sh --token=REDACTED")]);
+    let request = "publish the site with token=s3cr3tvalue";
+    let (stdout, _) = run(dir.path(), &model, &[request]);
+    assert!(stdout.contains("a secret was left out"), "{stdout}");
+    assert_no_secrets(&model.received());
 }

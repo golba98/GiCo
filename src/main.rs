@@ -547,6 +547,32 @@ struct Generator<'a> {
 }
 
 impl Generator<'_> {
+    /// Tell the user, next to the result, that the request left this machine.
+    fn report_sent(&self, style: &ui::Style) {
+        if self.client.sent_out.take() > 0 {
+            let line = format!("  sent to OpenAI ({})", self.client.model);
+            eprintln!("{}", style.dim(&line));
+        }
+    }
+
+    /// Error output can hold private details. A local model may always see it,
+    /// OpenAI only if the user agrees. Needs the terminal in raw mode.
+    fn may_send_error(&self, style: &ui::Style) -> bool {
+        if self.client.backend != Backend::OpenAiResponses {
+            return true;
+        }
+        let question = format!(
+            "Send the error output to OpenAI ({}) to correct the command? y/N ›",
+            self.client.model
+        );
+        let answer = interact::read_line(&ui::render_prompt_line(&question, "", style), "");
+        answer.is_ok_and(|text| {
+            text.is_some_and(|text| {
+                matches!(text.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+            })
+        })
+    }
+
     fn generate(
         &self,
         raw: &RawScan,
@@ -794,6 +820,7 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
             generator.generate(&raw, request, feedback, cancel)
         })
     };
+    generator.report_sent(&style);
     if cli.proposal_json {
         let obj = match &prepared {
             Preparation::Candidate(c) => {
@@ -835,6 +862,7 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
         prepared = pipeline::prepare(harness, &raw, &clarified, |feedback, h| {
             generator.generate(&raw, &clarified, feedback, h)
         });
+        generator.report_sent(&style);
     }
     let request = clarified.as_str();
     let (candidate, last_exit) = match prepared {
@@ -905,6 +933,41 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
     code
 }
 
+/// Why the last run failed.
+struct Failure {
+    summary: String,
+    /// The last part of stderr.
+    output: String,
+    /// Whether the model may see `output`, once the user was asked.
+    may_send: Option<bool>,
+}
+
+impl Failure {
+    fn new(summary: &str, output: String) -> Self {
+        // Without error output there is nothing to ask about.
+        let may_send = output.trim().is_empty().then_some(true);
+        Self {
+            summary: summary.to_owned(),
+            output,
+            may_send,
+        }
+    }
+
+    /// At most once for each failure.
+    fn ask(&mut self, generator: &Generator<'_>, style: &ui::Style) {
+        self.may_send
+            .get_or_insert_with(|| generator.may_send_error(style));
+    }
+
+    fn feedback(&self) -> String {
+        if self.may_send == Some(true) && !self.output.trim().is_empty() {
+            format!("{}. stderr: {}", self.summary, self.output)
+        } else {
+            self.summary.clone()
+        }
+    }
+}
+
 fn interact_request(
     generator: &Generator<'_>,
     request: &str,
@@ -920,7 +983,7 @@ fn interact_request(
     };
     let cancel = harness.cancel_token();
     let mut runtime_failures = 0;
-    let mut last_failure: Option<String> = None;
+    let mut last_failure: Option<Failure> = None;
     let mut rejected_runs: Vec<pipeline::Candidate> = Vec::new();
     loop {
         if cancel.is_cancelled() {
@@ -1069,7 +1132,7 @@ fn interact_request(
                             return code;
                         }
                         last_exit = Some(code);
-                        last_failure = Some(format!("{message}. stderr: {}", outcome.stderr_tail));
+                        last_failure = Some(Failure::new(&message, outcome.stderr_tail));
                         candidate.note = Some(format!(
                             "previous run {message} — r refine with the error, e edit, c cancel"
                         ));
@@ -1093,19 +1156,21 @@ fn interact_request(
                             return 130;
                         }
                         last_exit = Some(2);
-                        last_failure = Some(error.to_string());
+                        last_failure = Some(Failure::new(&error.to_string(), String::new()));
                         candidate.note = Some(format!("execution failed: {error}"));
                     }
                 }
                 runtime_failures += 1;
-                let failure = last_failure.as_deref().unwrap_or("command failed");
+                let failure =
+                    last_failure.get_or_insert_with(|| Failure::new("failed", String::new()));
+                let text = format!("{} {}", failure.summary, failure.output).to_lowercase();
                 let transient = [
                     "resource temporarily unavailable",
                     "temporarily busy",
                     "try again",
                 ]
                 .iter()
-                .any(|word| failure.to_lowercase().contains(word));
+                .any(|word| text.contains(word));
                 if transient && runtime_failures < 3 {
                     candidate.note =
                         Some("Temporary failure · Enter retries the same command.".into());
@@ -1117,10 +1182,20 @@ fn interact_request(
                         Err(error) => return io_error("refresh evidence after failure", error),
                     };
                     let mut corrected = None;
-                    if runtime_failures <= 2 {
+                    let ask = runtime_failures <= 2;
+                    if ask {
+                        let _raw_mode = match interact::enable_raw_mode() {
+                            Ok(guard) => guard,
+                            Err(_) => return last_exit.unwrap_or(2),
+                        };
+                        failure.ask(generator, &style);
+                    }
+                    if ask && failure.may_send == Some(true) {
+                        let feedback = failure.feedback();
                         let prepared = pipeline::prepare(harness, &raw, request, |_, h| {
-                            generator.generate(&raw, request, Some((&previous, failure)), h)
+                            generator.generate(&raw, request, Some((&previous, &feedback)), h)
                         });
+                        generator.report_sent(&style);
                         match prepared {
                             Preparation::Candidate(new)
                                 if new.report.verdict() != Verdict::Blocked
@@ -1145,7 +1220,7 @@ fn interact_request(
                             request,
                             previous,
                             Some(
-                                format!("Previous run {} · No verified correction. Use r refine, e edit, or c cancel.", failure.split(". stderr:").next().unwrap_or("failed")),
+                                format!("Previous run {} · No verified correction. Use r refine, e edit, or c cancel.", failure.summary),
                             ),
                         );
                         blocked.report.issues.push(verify::Issue {
@@ -1171,8 +1246,11 @@ fn interact_request(
                     continue;
                 }
                 harness.begin_refinement();
-                let feedback = match &last_failure {
-                    Some(failure) => format!("{line}. Previous attempt: {failure}"),
+                let feedback = match last_failure.as_mut() {
+                    Some(failure) => {
+                        failure.ask(generator, &style);
+                        format!("{line}. Previous attempt: {}", failure.feedback())
+                    }
                     None => line.to_owned(),
                 };
                 drop(raw_guard);
@@ -1185,6 +1263,7 @@ fn interact_request(
                             cancel,
                         )
                     });
+                generator.report_sent(&style);
                 match prepared {
                     Preparation::Candidate(new) => {
                         if last_failure.is_none() {

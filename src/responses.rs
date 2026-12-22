@@ -121,6 +121,14 @@ pub(crate) async fn complete(
     schema: Option<&Value>,
 ) -> Result<String, LlmError> {
     validate_endpoint(&client.endpoint).map_err(LlmError)?;
+    // Tests use a server on this machine, never with the user's key. Release
+    // builds have no such switch.
+    #[cfg(debug_assertions)]
+    if let Ok(local) = std::env::var("GICO_TEST_OPENAI_ENDPOINT") {
+        if local.starts_with("http://127.0.0.1:") {
+            return transport(client, prompt, schema, &local, "test-key").await;
+        }
+    }
     let key = key().await?;
     // Only this production entry point can obtain the user's credential.
     transport(client, prompt, schema, &client.endpoint, &key).await
@@ -143,6 +151,7 @@ async fn transport(
     )?;
     for attempt in 0..2 {
         client.cloud_usage.borrow_mut().attempts += 1;
+        client.sent_out.set(client.sent_out.get() + 1);
         let response = client
             .http
             .post(format!("{endpoint}/responses"))

@@ -398,11 +398,11 @@ pub fn interpret(
             Err(e) => OpOutcome::Failed(e.to_string()),
         };
         harness.record_duration(OpKind::Generate, "provider response", outcome, t.elapsed());
-        if client.debug && client.backend != crate::llm::Backend::OpenAiResponses {
+        if client.debug {
             eprintln!("model input: {}", crate::ui::safe_multiline(&prompt));
         }
         let reply = reply.map_err(|e| e.to_string())?;
-        if client.debug && client.backend != crate::llm::Backend::OpenAiResponses {
+        if client.debug {
             eprintln!("model output: {}", crate::ui::safe_multiline(&reply));
         }
         let valid =
