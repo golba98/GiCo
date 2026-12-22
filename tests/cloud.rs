@@ -1,3 +1,5 @@
+mod support;
+
 use std::{
     fs,
     path::Path,
@@ -8,6 +10,7 @@ fn cli(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_gico"))
         .args(args)
         .current_dir(home)
+        .envs(support::home_settings(home))
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
         .env_remove("OPENAI_API_KEY")
@@ -36,7 +39,11 @@ fn deterministic_cloud_preview_and_preload_issue_no_responses_requests() {
     assert!(o.status.success());
     assert!(!String::from_utf8_lossy(&o.stderr).contains("provider response"));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["command"], "sort -n -- list");
+    let sorted = support::pick(
+        "sort -n -- list",
+        "Get-Content -LiteralPath list -Encoding UTF8 | Sort-Object { $_ -as [double] }",
+    );
+    assert_eq!(v["command"], sorted);
     assert!(cli(root, &["--backend", "openai", "preload"])
         .status
         .success());

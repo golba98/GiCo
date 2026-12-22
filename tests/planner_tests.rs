@@ -108,7 +108,8 @@ fn cmake_build_only_request_does_not_append_run() {
     );
     write(tmp.path(), "main.cpp", "int main(){}");
     let p = plan_in(tmp.path(), "build this project").unwrap();
-    assert_eq!(p.command, "cmake -S . -B build && cmake --build build");
+    let steps = ["cmake -S . -B build", "cmake --build build"];
+    assert_eq!(p.command, support::steps(&steps));
 }
 
 #[test]
@@ -185,7 +186,7 @@ fn python_run_uses_real_entrypoint() {
     write(tmp.path(), "requirements.txt", "requests\n");
     write(tmp.path(), "main.py", "print(1)");
     let p = plan_in(tmp.path(), "run this python project").unwrap();
-    assert_eq!(p.command, "python3 main.py");
+    assert_eq!(p.command, pick("python3 main.py", "python main.py"));
 }
 
 #[test]
@@ -220,7 +221,9 @@ fn cd_command_is_rejected_for_build_request() {
     );
     assert_eq!(issues.len(), 1);
     assert!(
-        issues[0].message.contains("irrelevant"),
+        issues[0]
+            .message
+            .contains(pick("irrelevant", "does not address the request")),
         "{:?}",
         issues[0].message
     );

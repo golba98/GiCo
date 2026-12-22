@@ -169,7 +169,9 @@ fn navigate_dir_tests_serial() {
     assert_eq!(intent::classify_str(req), Intent::NavigateDir);
     assert!(plan::plan(&raw, req).unwrap().command.is_empty());
     std::fs::create_dir(&target).unwrap();
-    let expected = format!("cd '{}'", target.display());
+    // Rebuilt from its parts, so that Windows has only one kind of slash.
+    let shown: std::path::PathBuf = target.components().collect();
+    let expected = format!("cd '{}'", shown.display());
     assert_eq!(plan::plan(&raw, req).unwrap().command, expected);
     std::fs::create_dir(fake_home.join("4-IT PIXEL FORGER")).unwrap();
     assert!(plan::plan(&raw, req).unwrap().command.is_empty());
