@@ -23,6 +23,7 @@ unicode-segmentation = "1.13"
 unicode-width = { version = "0.2", default-features = false }
 regex-lite = "0.1.8"
 rpassword = "7"
+clap_complete = "4"
 
 [dev-dependencies]
 portable-pty = "0.9"
