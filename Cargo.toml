@@ -1,6 +1,6 @@
 [package]
 name = "gico"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.91"
 description = "GiCo - context-aware local AI terminal assistant for small local models"
@@ -9,7 +9,7 @@ repository = "https://github.com/golba98/GiCo"
 readme = "README.md"
 keywords = ["cli", "shell", "terminal", "ollama", "assistant"]
 categories = ["command-line-utilities"]
-exclude = ["/.github", "/evaluation"]
+exclude = ["/.github", "/evaluation", "/packaging", "/native-checks.md"]
 
 [features]
 # Builds gico-bench, the benchmark for people who work on GiCo.

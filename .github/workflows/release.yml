@@ -10,17 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build ${{ matrix.arch }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          - { arch: x86_64, os: ubuntu-latest }
-          - { arch: aarch64, os: ubuntu-24.04-arm }
-    env:
-      TARGET: ${{ matrix.arch }}-unknown-linux-musl
-      NAME: gico-linux-${{ matrix.arch }}
+  version:
+    name: Version
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,30 +22,11 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           grep -qx "version = \"$version\"" Cargo.toml
           grep -q "^## $version " CHANGELOG.md
-      - name: Install Rust and the musl C compiler
-        run: |
-          rustup toolchain install stable --profile minimal --target "$TARGET"
-          rustup default stable
-          sudo apt-get update
-          sudo apt-get install --yes musl-tools
-      # Linked statically, so the program does not depend on the distribution.
-      - name: Tests
-        run: cargo test --locked --no-fail-fast --target "$TARGET"
-      - name: Build
-        run: cargo build --locked --release --target "$TARGET" --bin gico
-      - name: Pack
-        run: |
-          mkdir "$NAME"
-          cp "target/$TARGET/release/gico" README.md CHANGELOG.md LICENSE NOTICE.md "$NAME"
-          cp -r licenses "$NAME"
-          .github/third-party-licenses.sh "$TARGET" > "$NAME/licenses/THIRD-PARTY.txt"
-          "$NAME/gico" --version
-          tar czf "$NAME.tar.gz" "$NAME"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ env.NAME }}
-          path: ${{ env.NAME }}.tar.gz
-          if-no-files-found: error
+
+  # Tests, builds and packs for every system.
+  build:
+    needs: version
+    uses: ./.github/workflows/packages.yml
 
   draft:
     name: Draft release
@@ -76,7 +49,8 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
           cd dist
-          sha256sum gico-linux-*.tar.gz > SHA256SUMS
+          files=(gico-{linux,macos}-{x86_64,aarch64}.tar.gz gico-windows-{x86_64,aarch64}.zip)
+          sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "GiCo $version" --notes-file ../notes.md gico-linux-*.tar.gz SHA256SUMS
+            --title "GiCo $version" --notes-file ../notes.md "${files[@]}" SHA256SUMS
