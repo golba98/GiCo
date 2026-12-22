@@ -168,7 +168,7 @@ fn a_slow_model_is_not_reported_as_a_stopped_server() {
     assert!(!error.contains("not running"), "{error}");
 }
 
-fn setup_in_terminal(home: &Path, arguments: &[&str]) -> PtySession {
+fn in_terminal(home: &Path, arguments: &[&str]) -> PtySession {
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_gico"));
     cmd.args(arguments);
     for (name, value) in environment(home) {
@@ -191,7 +191,7 @@ fn saved_model(home: &Path) -> Option<String> {
 fn setup_lets_the_user_pick_an_installed_model() {
     let home = tempfile::tempdir().unwrap();
     let endpoint = ollama(&["first:1b", "second:3b", "third:7b"]);
-    let mut session = setup_in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
+    let mut session = in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
     let shown = session.read_until("Model number", LONG);
     assert!(
         shown.contains("1  first:1b") && shown.contains("3  third:7b"),
@@ -205,7 +205,7 @@ fn setup_lets_the_user_pick_an_installed_model() {
     assert_eq!(saved_model(home.path()).as_deref(), Some("second:3b"));
     // The second time, Enter keeps the choice. A name also works.
     for (answer, expected) in [("\r", "second:3b"), ("third:7b\r", "third:7b")] {
-        let mut session = setup_in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
+        let mut session = in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
         let shown = session.read_until("Enter keeps second:3b", LONG);
         assert!(shown.contains("second:3b  (current)"), "{shown:?}");
         session.send(answer);
@@ -219,7 +219,7 @@ fn setup_with_a_model_or_without_a_terminal_does_not_ask() {
     let home = tempfile::tempdir().unwrap();
     let endpoint = ollama(&["first:1b", "second:3b"]);
     let given = &["--endpoint", &endpoint, "--model", "second:3b", "setup"];
-    let mut session = setup_in_terminal(home.path(), given);
+    let mut session = in_terminal(home.path(), given);
     let shown = session.read_until("runner:", LONG);
     assert!(!shown.contains("Model number"), "{shown:?}");
     assert_eq!(session.wait(), Some(0));
@@ -232,7 +232,7 @@ fn setup_with_a_model_or_without_a_terminal_does_not_ask() {
 fn setup_without_any_model_says_how_to_get_one() {
     let home = tempfile::tempdir().unwrap();
     let endpoint = ollama(&[]);
-    let mut session = setup_in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
+    let mut session = in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
     let shown = session.read_until("ollama pull", LONG);
     assert!(shown.contains("No model is installed"), "{shown:?}");
     assert_eq!(session.wait(), Some(2));
@@ -455,9 +455,21 @@ fn a_provider_without_a_model_can_be_listed_and_set_up() {
         assert!(error.contains("No model is set"), "{request}: {error}");
         assert!(error.contains("--model"), "{request}: {error}");
     }
-    let mut session = setup_in_terminal(home.path(), &[&server[..], &["setup"]].concat());
+    let mut session = in_terminal(home.path(), &[&server[..], &["setup"]].concat());
     session.read_until("Model number", LONG);
     session.send("1\r");
     assert_eq!(session.wait(), Some(0));
     assert_eq!(saved_model(home.path()).as_deref(), Some("local.gguf"));
+}
+
+#[test]
+fn the_terminal_shows_only_the_reason_when_there_is_no_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = closed();
+    let mut session = in_terminal(home.path(), &["--endpoint", &endpoint, "publish the site"]);
+    let shown = session.read_until("c cancel", LONG);
+    assert!(shown.contains("Ollama is not running"), "{shown:?}");
+    assert!(!shown.contains("no command to verify"), "{shown:?}");
+    session.send("c");
+    assert_eq!(session.wait(), Some(2));
 }
