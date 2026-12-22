@@ -645,12 +645,7 @@ impl Query {
                 if *python {
                     return Ok(format!("python3 -- {}", path(input)));
                 }
-                use std::os::unix::fs::PermissionsExt;
-                if !cwd
-                    .join(input)
-                    .metadata()
-                    .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-                {
+                if !crate::platform::is_program(&cwd.join(input)) {
                     return Err(format!("File is not executable: {input}"));
                 }
                 Ok(

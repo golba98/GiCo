@@ -43,25 +43,7 @@ const PKG_MANAGERS: &[&str] = &[
 
 /// True if `name` resolves to an executable file somewhere on PATH.
 pub fn on_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| is_executable(&dir.join(name)))
-}
-
-fn is_executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        match std::fs::metadata(p) {
-            Ok(md) => md.is_file() && md.permissions().mode() & 0o111 != 0,
-            Err(_) => false,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        p.is_file()
-    }
+    crate::platform::find_program(Path::new(""), name).is_some()
 }
 
 fn os_name() -> String {

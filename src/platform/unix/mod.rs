@@ -2,9 +2,11 @@
 
 mod files;
 mod folders;
+mod programs;
 
 pub use files::{
     copy_permissions, create_private, create_private_dir, file_id, file_state, is_private_dir,
     link_state, open_private, open_to_read, path_bytes, replace, FileId, FileState,
 };
 pub use folders::{cache_dir, config_dir, data_dir, home, preload_dir};
+pub use programs::{find_program, is_program, make_program};

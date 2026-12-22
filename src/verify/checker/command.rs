@@ -1,6 +1,7 @@
 //! One command: its program, wrappers and the code it runs.
 
 use crate::context::env;
+use crate::platform;
 
 use super::{Checker, Origin, Stdin};
 use crate::verify::lexer::{unknown, Part, Word};
@@ -142,11 +143,10 @@ impl Checker<'_> {
         if self.runs_new_file(word) {
             return;
         }
-        use std::os::unix::fs::PermissionsExt;
         match path.metadata() {
             Ok(meta)
                 if meta.is_file()
-                    && (meta.permissions().mode() & 0o111 != 0
+                    && (platform::is_program(&path)
                         || self.executable.contains(&normalize(&path))) => {}
             Ok(_) if self.may_create.is_some() => {}
             Ok(_) => self.block(format!("program is not an executable file: '{name}'"), None),
@@ -162,17 +162,7 @@ impl Checker<'_> {
     }
 
     fn note_program(&mut self, name: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        let Some(paths) = std::env::var_os("PATH") else {
-            return;
-        };
-        let found = std::env::split_paths(&paths)
-            .map(|dir| self.start.join(dir).join(name))
-            .find(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            });
-        if let Some(path) = found {
+        if let Some(path) = platform::find_program(&self.start, name) {
             if let Ok(real) = path.canonicalize() {
                 if !self.seen.iter().any(|(seen, _)| *seen == path) {
                     self.seen.push((path, real));

@@ -164,11 +164,7 @@ fn setup_cmake_two_trees(d: &Path) {
     let exe = d.join("build-gico-test/myapp");
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\necho verified fixture target\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&exe).unwrap();
 }
 fn setup_cmake_lib(d: &Path) {
     write(
@@ -194,11 +190,7 @@ fn setup_cmake_subdir(d: &Path) {
     let exe = d.join("build/tools/mytool");
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\necho verified fixture target\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&exe).unwrap();
 }
 fn setup_cmake_presets(d: &Path) {
     setup_cmake(d);
@@ -225,11 +217,7 @@ fn setup_cmake_args(d: &Path) {
         "#!/bin/sh\ntest -f \"$1\" && echo verified sample input\n",
     )
     .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&exe).unwrap();
 }
 fn setup_make(d: &Path) {
     write(
@@ -403,11 +391,7 @@ fn setup_cmake_cli_gui(d: &Path) {
         let p = d.join(exe);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, format!("#!/bin/sh\necho {exe}\n")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        gico::platform::make_program(&p).unwrap();
     }
 }
 fn setup_cmake_service(d: &Path) {
@@ -424,11 +408,7 @@ fn setup_cmake_service(d: &Path) {
     write(&d.join("build/CMakeCache.txt"), &cache);
     let p = d.join("build/apiserver");
     std::fs::write(&p, "#!/bin/sh\necho apiserver\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&p).unwrap();
 }
 fn setup_script(d: &Path) {
     write(&d.join("run.sh"), "#!/bin/sh\necho hi\n");

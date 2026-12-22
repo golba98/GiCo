@@ -24,3 +24,5 @@ pub use system::{
 };
 // What tells files apart
 pub use system::{file_id, file_state, link_state, FileId, FileState};
+// Programs
+pub use system::{find_program, is_program, make_program};

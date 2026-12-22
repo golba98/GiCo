@@ -192,7 +192,6 @@ pub fn executable_targets(project_root: &Path) -> Vec<String> {
 /// Returns the path relative to the project root, e.g. "build/it-pixel-cli".
 pub fn find_built_executable(project_root: &Path, build_dir: &str, target: &str) -> Option<String> {
     use std::collections::VecDeque;
-    use std::os::unix::fs::PermissionsExt;
 
     let build = project_root.join(build_dir);
     if !inside(project_root, &build) {
@@ -202,9 +201,7 @@ pub fn find_built_executable(project_root: &Path, build_dir: &str, target: &str)
     let mut remaining = 4_096;
     while let Some((dir, depth)) = queue.pop_front() {
         let candidate = dir.join(target);
-        if std::fs::symlink_metadata(&candidate)
-            .is_ok_and(|md| md.is_file() && md.permissions().mode() & 0o111 != 0)
-        {
+        if !candidate.is_symlink() && crate::platform::is_program(&candidate) {
             return candidate
                 .strip_prefix(project_root)
                 .ok()?

@@ -202,19 +202,12 @@ impl Tool {
                 if !md.is_file() && !md.is_dir() {
                     return ToolResult::err("expected a regular file or directory");
                 }
-                #[cfg(unix)]
-                let exec = {
-                    use std::os::unix::fs::PermissionsExt;
-                    md.permissions().mode() & 0o111 != 0
-                };
-                #[cfg(not(unix))]
-                let exec = false;
                 ToolResult::ok(serde_json::json!({
                     "path": p,
                     "exists": true,
                     "is_dir": md.is_dir(),
                     "is_file": md.is_file(),
-                    "executable": exec,
+                    "executable": md.is_dir() || crate::platform::is_program(&abs),
                     "len": md.len(),
                 }))
             }
