@@ -575,13 +575,14 @@ pub(super) fn exec_process(
         });
     }
 
+    // Even if it cannot start, the command may have taken the terminal already.
+    if let Some(terminal) = terminal.as_mut() {
+        terminal.lent = true;
+    }
     let mut child = command_builder.spawn()?;
     // Our copy of the command's side has to close, or its end never shows.
     drop(command_builder);
     let pgid = child.id() as libc::pid_t;
-    if let Some(terminal) = terminal.as_mut() {
-        terminal.lent = true;
-    }
     let start = Instant::now();
     let mut suspended = Duration::ZERO;
     let mut reaped = false;
