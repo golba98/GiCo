@@ -580,6 +580,8 @@ impl Generator<'_> {
         feedback: Option<(&str, &str)>,
         harness: &mut Harness,
     ) -> Result<gico::discovery::Reply, String> {
+        // For tests. Release builds always ask the model.
+        #[cfg(debug_assertions)]
         if let Ok(mock) = std::env::var("GICO_MOCK_COMMAND") {
             return Ok(gico::discovery::Reply::Command(mock));
         }
