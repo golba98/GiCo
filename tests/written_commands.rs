@@ -3,6 +3,7 @@
 //! `tests/written/linux.txt` was recorded with GiCo 0.4.0, before macOS and
 //! Windows were supported. The commands for Linux must stay exactly the same.
 //! To record a list again: `GICO_RECORD=1 cargo test --test written_commands`.
+#![cfg(unix)] // These are the commands for Bash.
 
 use std::path::{Path, PathBuf};
 

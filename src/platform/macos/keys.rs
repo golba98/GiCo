@@ -1,34 +1,18 @@
-//! The API key in the Keychain. GiCo talks to it itself: a key in the arguments
-//! of `/usr/bin/security` could be read by every other program.
+//! The API key in the Keychain.
 
-use keyring::v1::{Entry, Error};
+use crate::platform::key_store::{self, Names};
 
-fn entry() -> Result<Entry, String> {
-    Entry::new("gico", "openai").map_err(|_| "Keychain unavailable. Set OPENAI_API_KEY.".into())
-}
+const NAMES: Names = Names { store: "Keychain" };
 
 /// None if no key is saved.
 pub fn read_key() -> Result<Option<String>, String> {
-    match entry()?.get_password() {
-        Ok(key) => Ok(Some(key)),
-        Err(Error::NoEntry) => Ok(None),
-        // The error could contain what was read, so it is not shown.
-        Err(_) => Err(
-            "The Keychain did not give GiCo its key. Allow the access or set OPENAI_API_KEY."
-                .into(),
-        ),
-    }
+    key_store::read(&NAMES)
 }
 
 pub fn save_key(key: &str) -> Result<(), String> {
-    entry()?
-        .set_password(key)
-        .map_err(|_| "The Keychain could not save the key. Unlock it or use OPENAI_API_KEY.".into())
+    key_store::save(&NAMES, key)
 }
 
 pub fn delete_key() -> Result<(), String> {
-    match entry()?.delete_credential() {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(_) => Err("GiCo could not delete its key from the Keychain".into()),
-    }
+    key_store::delete(&NAMES)
 }

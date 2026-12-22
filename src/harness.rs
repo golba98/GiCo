@@ -312,7 +312,7 @@ fn resolve(cwd: &Path, path: &str) -> Option<PathBuf> {
     if path.is_empty() || path.len() > 1024 || path.chars().any(char::is_control) {
         return None;
     }
-    let root = cwd.canonicalize().ok()?;
+    let root = crate::platform::canonicalize(cwd).ok()?;
     let joined = root.join(path);
     let relative = joined.strip_prefix(&root).ok()?;
     let mut resolved = root;

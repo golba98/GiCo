@@ -444,7 +444,7 @@ impl<'a> Checker<'a> {
             return;
         }
         if let Some(path) = self.path(word) {
-            if let Ok(real) = path.canonicalize() {
+            if let Ok(real) = crate::platform::canonicalize(&path) {
                 if !self.seen.iter().any(|(seen, _)| *seen == path) {
                     self.seen.push((path, real));
                 }

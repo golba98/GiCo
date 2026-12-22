@@ -547,6 +547,11 @@ fn signal_group(group: Group, signal: libc::c_int) -> io::Result<bool> {
     }
 }
 
+/// For a helper of GiCo that must survive Ctrl+C.
+pub fn keep_from_interrupts(command: &mut Command) {
+    command.process_group(0);
+}
+
 /// The user's shell, ready to run one command line.
 pub fn shell(command: &str) -> Command {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());

@@ -2,6 +2,7 @@
 //!
 //! Every case is checked in the same project inside a private home directory:
 //! see `Fixture::new` for the files that exist.
+#![cfg(unix)] // These are commands for Bash, which GiCo does not use on Windows.
 
 mod support;
 

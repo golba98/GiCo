@@ -372,7 +372,11 @@ fn workspace_places(cwd: &Path) -> (Vec<PathBuf>, bool) {
     }
     let mut pending: std::collections::VecDeque<_> = roots
         .into_iter()
-        .filter_map(|(root, depth)| root.canonicalize().ok().map(|path| (path, depth)))
+        .filter_map(|(root, depth)| {
+            crate::platform::canonicalize(&root)
+                .ok()
+                .map(|path| (path, depth))
+        })
         .collect();
     let mut visited = std::collections::BTreeSet::new();
     let mut places = Vec::new();
@@ -594,9 +598,7 @@ pub fn project_for(cwd: &Path, request: &str) -> Result<Option<PathBuf>, String>
     if let Some((_, trailing)) = request.split_once(" in ") {
         let selected = trailing.trim().trim_matches(['\'', '"']);
         if selected.starts_with('/') || selected.starts_with("./") || selected.starts_with("../") {
-            return cwd
-                .join(selected)
-                .canonicalize()
+            return crate::platform::canonicalize(&cwd.join(selected))
                 .ok()
                 .filter(|p| p.is_dir())
                 .map(Some)
@@ -778,7 +780,7 @@ pub fn previous_directory(request: &str) -> bool {
 pub fn resolve_directory(request: &str, cwd: &Path) -> Result<PathBuf, String> {
     let home = platform::home().map_err(|_| "home directory is unavailable")?;
     let actual = |path: PathBuf| {
-        path.canonicalize()
+        crate::platform::canonicalize(&path)
             .ok()
             .filter(|p| p.is_dir())
             .ok_or_else(|| "could not find the requested directory".to_owned())

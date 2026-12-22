@@ -3,6 +3,7 @@
 //!
 //! A fake Ollama server returns the right command for every request. GiCo must
 //! show that command without blocking it. Nothing is executed.
+#![cfg(unix)] // The commands are for Bash.
 
 use std::{
     collections::HashMap,

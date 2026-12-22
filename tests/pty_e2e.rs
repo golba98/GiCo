@@ -1,5 +1,6 @@
 //! End-to-end PTY tests: run the real gico binary in a pseudo-terminal with a
 //! mocked model output (GICO_MOCK_COMMAND) and drive it with real keystrokes.
+#![cfg(unix)] // Pseudo-terminals, signals and suspending exist only here.
 
 mod support;
 

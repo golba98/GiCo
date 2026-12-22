@@ -220,12 +220,11 @@ pub fn verify_candidate(
     } else {
         let mut paths = verify::existing_paths(&command, cwd);
         if let crate::launch::Resolution::Resolved(target) = &launch {
-            paths.extend(
-                target
-                    .evidence
-                    .iter()
-                    .filter_map(|p| p.canonicalize().ok().map(|r| (p.clone(), r))),
-            );
+            paths.extend(target.evidence.iter().filter_map(|p| {
+                crate::platform::canonicalize(p)
+                    .ok()
+                    .map(|r| (p.clone(), r))
+            }));
         }
         if matches!(
             intent,
@@ -253,7 +252,7 @@ pub fn verify_candidate(
                 )
             {
                 let path = cwd.join(rel);
-                if let Ok(resolved) = path.canonicalize() {
+                if let Ok(resolved) = crate::platform::canonicalize(&path) {
                     paths.push((path, resolved));
                 }
             }
@@ -359,7 +358,7 @@ pub fn authorize(
         return Err("approval unavailable".into());
     }
     for (path, resolved, identity) in &candidate.paths {
-        if path.canonicalize().as_ref().ok() != Some(resolved)
+        if crate::platform::canonicalize(path).as_ref().ok() != Some(resolved)
             || fingerprint(path).as_ref() != Some(identity)
         {
             let message = format!("input path changed or does not exist: '{}'", path.display());
@@ -378,7 +377,7 @@ pub fn authorize(
             .find(|target| target.command() == *command)
         {
             for path in target.evidence {
-                if let Ok(resolved) = path.canonicalize() {
+                if let Ok(resolved) = crate::platform::canonicalize(&path) {
                     if let Some(id) = fingerprint(&resolved) {
                         verified.paths.push((path, resolved, id));
                     }
@@ -651,7 +650,7 @@ pub fn generate_candidate(
                     verify_candidate(harness, raw, request, target.command(), Some(label));
                 candidate.readiness = launch_readiness(target.role, target.executable, request);
                 for path in target.evidence {
-                    if let Ok(resolved) = path.canonicalize() {
+                    if let Ok(resolved) = crate::platform::canonicalize(&path) {
                         if let Some(id) = fingerprint(&resolved) {
                             candidate.paths.push((path, resolved, id));
                         }

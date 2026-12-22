@@ -244,12 +244,7 @@ fn gui_planning_declines_when_only_the_cli_is_built() {
         ),
     );
     write(root, "build/mytool-cli", "#!/bin/sh\nexit 0\n");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(
-        root.join("build/mytool-cli"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    gico::platform::make_program(&root.join("build/mytool-cli")).unwrap();
     let plan = plan_in(root, "launch the graphical application").unwrap();
     assert!(plan.command.is_empty());
     assert!(plan.note.unwrap().contains("No verified GUI"));
@@ -273,12 +268,7 @@ fn plan_uses_the_selected_targets_docs_without_running_its_help() {
         ),
     );
     write(root, "build/converter", "#!/bin/sh\ntouch ran-unapproved\n");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(
-        root.join("build/converter"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    gico::platform::make_program(&root.join("build/converter")).unwrap();
     let plan = plan_in(root, "run this").unwrap();
     assert_eq!(plan.command, "./build/converter 'data/my sample.png'");
     assert!(!root.join("ran-unapproved").exists());

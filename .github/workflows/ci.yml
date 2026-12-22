@@ -46,6 +46,9 @@ jobs:
         env:
           GICO_TEST_KEY_STORE: 1
         run: cargo +stable test --locked --test key_store
+      - name: How long PowerShell takes
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo +stable test --locked --test powershell_parser -- --nocapture
       - name: Benchmark tests
         run: cargo +stable test --locked --features bench --bin gico-bench
 

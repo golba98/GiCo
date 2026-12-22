@@ -167,7 +167,7 @@ impl Checker<'_> {
 
     fn note_program(&mut self, name: &str) {
         if let Some(path) = platform::find_program(&self.start, name) {
-            if let Ok(real) = path.canonicalize() {
+            if let Ok(real) = crate::platform::canonicalize(&path) {
                 if !self.seen.iter().any(|(seen, _)| *seen == path) {
                     self.seen.push((path, real));
                 }

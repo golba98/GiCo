@@ -121,7 +121,7 @@ impl Checker<'_> {
     pub(super) fn sed_is_from_macos(&self) -> bool {
         platform::SYSTEM == System::MacOs
             && platform::find_program(&self.start, "sed")
-                .and_then(|path| path.canonicalize().ok())
+                .and_then(|path| crate::platform::canonicalize(&path).ok())
                 .is_none_or(|path| path == Path::new("/usr/bin/sed"))
     }
 

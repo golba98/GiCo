@@ -111,6 +111,21 @@ impl PtySession {
     }
 }
 
+/// Every PowerShell to test with: both versions on Windows, and elsewhere the
+/// one that `GICO_PWSH` names.
+pub fn powershells() -> Vec<std::path::PathBuf> {
+    if !cfg!(windows) {
+        return std::env::var_os("GICO_PWSH")
+            .map(Into::into)
+            .into_iter()
+            .collect();
+    }
+    let old = std::env::var_os("SystemRoot").unwrap();
+    let old = std::path::Path::new(&old).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let new = gico::platform::find_program(std::path::Path::new(r"C:\"), "pwsh");
+    [Some(old), new].into_iter().flatten().collect()
+}
+
 /// macOS and Windows usually treat `a.txt` and `A.TXT` as the same file, but
 /// both can be told not to. So this asks the disk that holds the test's files.
 pub fn ignores_case(dir: &std::path::Path) -> bool {

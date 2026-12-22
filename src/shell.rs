@@ -72,7 +72,7 @@ pub fn configure(shell: Shell, enable: bool) -> io::Result<PathBuf> {
     let line = shell.line();
     let file = shell.startup_file()?;
     let path = if file.exists() {
-        file.canonicalize()?
+        crate::platform::canonicalize(&file)?
     } else {
         file
     };

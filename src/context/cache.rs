@@ -28,7 +28,7 @@ impl Cache {
     fn key_path(&self, root: &Path) -> PathBuf {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        root.canonicalize()
+        crate::platform::canonicalize(root)
             .unwrap_or_else(|_| root.to_path_buf())
             .hash(&mut h);
         self.dir.join(format!("{:016x}.json", h.finish()))

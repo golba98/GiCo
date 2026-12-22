@@ -1,5 +1,6 @@
 //! Command verification tests: paths, executables, invented filenames,
 //! capitalization, destructive operations.
+#![cfg(unix)] // These are commands for Bash, which GiCo does not use on Windows.
 
 mod support;
 

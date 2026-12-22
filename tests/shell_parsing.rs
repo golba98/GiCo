@@ -1,5 +1,6 @@
 //! Shell parser + path handling regression tests, including the exact
 //! failed directory: /home/example/Development/5-C++/4-IT Pixel Generator
+#![cfg(unix)] // These are commands for Bash, which GiCo does not use on Windows.
 
 mod support;
 

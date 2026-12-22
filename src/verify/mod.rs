@@ -11,6 +11,7 @@
 //! Verification never executes anything.
 
 mod bash;
+pub mod powershell;
 
 use std::path::{Path, PathBuf};
 

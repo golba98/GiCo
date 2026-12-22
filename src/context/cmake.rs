@@ -41,7 +41,7 @@ fn cache_value(cache: &str, key: &str) -> Option<String> {
 /// lexical path when it does not exist (e.g. a renamed-away old location).
 fn canon(p: &str) -> PathBuf {
     let pb = PathBuf::from(p);
-    pb.canonicalize().unwrap_or(pb)
+    crate::platform::canonicalize(&pb).unwrap_or(pb)
 }
 
 /// Inspect one build directory. `project_root` is the current source root.
@@ -442,7 +442,7 @@ fn collect_evidence(root: &Path, dir: &Path, depth: usize, evidence: &mut Target
         return;
     }
     let file = dir.join("CMakeLists.txt");
-    let Ok(real_dir) = dir.canonicalize() else {
+    let Ok(real_dir) = crate::platform::canonicalize(dir) else {
         return;
     };
     if !evidence.visited.insert(real_dir) {

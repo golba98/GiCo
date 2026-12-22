@@ -287,8 +287,8 @@ pub(crate) fn read_text(path: &Path, max_bytes: usize) -> std::io::Result<String
 }
 
 pub(crate) fn inside(root: &Path, path: &Path) -> bool {
-    root.canonicalize()
-        .and_then(|root| path.canonicalize().map(|path| path.starts_with(root)))
+    crate::platform::canonicalize(root)
+        .and_then(|root| crate::platform::canonicalize(path).map(|path| path.starts_with(root)))
         .unwrap_or(false)
 }
 

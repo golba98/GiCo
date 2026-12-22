@@ -10,6 +10,13 @@ use std::time::Duration;
 #[cfg(unix)]
 mod unix;
 
+#[cfg(not(target_os = "linux"))]
+mod key_store;
+
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod system;
+
 #[cfg(target_os = "linux")]
 #[path = "linux/mod.rs"]
 mod system;
@@ -22,15 +29,18 @@ mod system;
 pub use system::{cache_dir, config_dir, data_dir, home, preload_dir, user_folder};
 // GiCo's own files
 pub use system::{
-    copy_permissions, create_private, create_private_dir, is_private_dir, open_private,
-    open_to_read, path_bytes, replace,
+    canonicalize, copy_permissions, create_private, create_private_dir, is_private_dir,
+    open_private, open_to_read, path_bytes, replace,
 };
 // What tells files apart
 pub use system::{file_id, file_state, link_state, FileId, FileState};
 // Programs
 pub use system::{find_program, is_program, make_program};
 // Running a command
-pub use system::{dialect, prepare_input, run, shell, was_interrupted, Group, InterruptGuard};
+pub use system::{
+    dialect, keep_from_interrupts, prepare_input, run, shell, was_interrupted, Group,
+    InterruptGuard,
+};
 // What a running command does
 pub use system::{can_see_windows, group_members, listening_port, process_exists, window};
 // The API key

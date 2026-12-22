@@ -26,7 +26,8 @@ impl Checker<'_> {
         self.scope.cwd = None;
         let Some(path) = path else { return };
         if path.is_dir() {
-            let same = path.canonicalize().ok() == self.start.canonicalize().ok();
+            let same = crate::platform::canonicalize(&path).ok()
+                == crate::platform::canonicalize(&self.start).ok();
             if same && self.steps == 1 {
                 self.warn(
                     format!("'cd {text}' has no effect: already in that directory (and a subprocess cannot change your shell's directory)"),

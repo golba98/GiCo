@@ -3,6 +3,7 @@
 //! C++ files. With verified context supplied, the exact names must appear
 //! in the prompt, and the verifier must catch the invented name if the
 //! model still produces it.
+#![cfg(unix)] // These are commands for Bash, which GiCo does not use on Windows.
 
 mod support;
 
