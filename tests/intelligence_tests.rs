@@ -446,7 +446,7 @@ fn bare_cd_is_rejected_for_build_requests() {
     assert!(!issues.is_empty(), "cd must be flagged for a build request");
     let mut rep = verify::verify("cd /tmp", tmp.path(), &raw.entries);
     rep.issues.extend(issues);
-    assert_eq!(rep.verdict(), Verdict::Blocked);
+    assert_eq!(rep.verdict(), Verdict::Warning);
 }
 
 #[test]

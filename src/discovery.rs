@@ -29,7 +29,7 @@ enum Turn {
     Clarify { question: String },
 }
 
-fn schema(allow_answer: bool, document_question: bool) -> Value {
+fn schema(allow_answer: bool, question: bool) -> Value {
     let string = json!({"type":"string"});
     let mut variants = Vec::new();
     for (kind, fields) in [
@@ -54,9 +54,7 @@ fn schema(allow_answer: bool, document_question: bool) -> Value {
         ("answer", vec![("text", string.clone())]),
         ("clarify", vec![("question", string)]),
     ] {
-        if kind == "answer" && !allow_answer
-            || document_question && matches!(kind, "propose" | "shell")
-        {
+        if kind == "answer" && !allow_answer || question && matches!(kind, "propose" | "shell") {
             continue;
         }
         let mut props = json!({"kind":{"const":kind}});
@@ -281,11 +279,14 @@ pub fn interpret(
         ));
     }
     let allow_answer = allow_answer || document.is_some();
+    // "How do I install docker?" asks for an explanation, not for an install.
+    let question = document.is_some()
+        || crate::intent::classify(request, raw) == crate::intent::Intent::Explain;
     let count = document
         .is_none()
         .then(|| crate::query::CountEvidence::from_request(request, raw))
         .flatten();
-    let mut schema = schema(allow_answer, document.is_some());
+    let mut schema = schema(allow_answer, question);
     if let Some(e) = &count {
         // The model can select an operation or ask. Rust checks each returned slot.
         let variants = schema["oneOf"].as_array_mut().expect("structured variants");
@@ -390,7 +391,7 @@ pub fn interpret(
                 return Ok(Reply::Launch(Box::new(options[id as usize].clone())));
             }
             Ok(Turn::Propose { argv })
-                if document.is_none()
+                if !question
                     && count.is_none()
                     && !argv.is_empty()
                     && argv.len() <= 64
@@ -401,9 +402,7 @@ pub fn interpret(
             {
                 return Ok(Reply::Argv(argv))
             }
-            Ok(Turn::Shell { command })
-                if document.is_none() && count.is_none() && valid(&command) =>
-            {
+            Ok(Turn::Shell { command }) if !question && count.is_none() && valid(&command) => {
                 return Ok(Reply::Command(command))
             }
             Ok(Turn::Answer { text }) if allow_answer && count.is_none() && valid(&text) => {

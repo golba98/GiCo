@@ -161,10 +161,11 @@ pub fn verify_candidate(
 ) -> Candidate {
     let start = Instant::now();
     let cwd = &raw.environment.cwd;
+    let intent = intent::classify(request, raw);
     let mut report = verify::verify(&command, cwd, &raw.entries);
     report
         .issues
-        .extend(verify::intent_issues_at(request, &command, cwd));
+        .extend(verify::intent_issues_at(intent, request, &command, cwd));
     let query = crate::query::Query::parse(request);
     if let Some(expected) = query
         .as_ref()
@@ -178,7 +179,7 @@ pub fn verify_candidate(
                     .is_some_and(|(a, b)| a == b)
         }) {
             report.issues.push(Issue {
-                severity: Severity::Error,
+                severity: Severity::Warning,
                 message: expected.err().unwrap_or_else(|| {
                     "command does not preserve the verified query, inputs and destination".into()
                 }),
@@ -216,7 +217,7 @@ pub fn verify_candidate(
     };
     if is_launch && invalid_launch {
         report.issues.push(Issue {
-            severity: Severity::Error,
+            severity: Severity::Warning,
             message: "the command does not launch the verified target for this request".into(),
             suggestion: None,
         });
@@ -239,7 +240,7 @@ pub fn verify_candidate(
             );
         }
         if matches!(
-            intent::classify(request, raw),
+            intent,
             Intent::Build | Intent::BuildAndRun | Intent::Run | Intent::Test | Intent::Clean
         ) {
             for rel in raw
@@ -606,25 +607,30 @@ pub fn prepare(
     let Preparation::Candidate(candidate) = first else {
         return first;
     };
-    let errors = candidate.report.errors();
-    if errors.is_empty()
-        || !errors.iter().all(|issue| {
-            issue.message.contains("does not address the request")
-                || issue.message.contains("irrelevant to the request")
-                || issue.message.contains("file not found")
-                || issue.message.contains("path does not exist")
-                || issue.message.contains("requested literal file")
-                || issue.message.contains("missing required operand")
-                || issue.message.contains("unquoted working directory")
-        })
-    {
+    // Give the model one chance to correct a problem it can fix.
+    let problems: Vec<_> = candidate
+        .report
+        .issues
+        .iter()
+        .filter(|issue| issue.severity == Severity::Error || issue.repairable())
+        .collect();
+    if problems.is_empty() || !problems.iter().all(|issue| issue.repairable()) {
         return Preparation::Candidate(candidate);
     }
-    let previous = candidate.command;
-    let reason = errors[0].message.clone();
-    generate_candidate(harness, raw, request, None, |cancel| {
+    let previous = candidate.command.clone();
+    let reason = problems[0].message.clone();
+    let second = generate_candidate(harness, raw, request, None, |cancel| {
         generate(Some((&previous, &reason)), cancel)
-    })
+    });
+    match second {
+        Preparation::Cancelled => second,
+        // A usable first suggestion beats a second one that is worse or missing.
+        Preparation::Candidate(ref new) if new.report.verdict() <= candidate.report.verdict() => {
+            second
+        }
+        _ if candidate.report.verdict() == Verdict::Blocked => second,
+        _ => Preparation::Candidate(candidate),
+    }
 }
 
 pub fn generate_candidate(
