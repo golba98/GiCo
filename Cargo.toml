@@ -2,10 +2,14 @@
 name = "gico"
 version = "0.3.0"
 edition = "2021"
+rust-version = "1.91"
 description = "GiCo - context-aware local AI terminal assistant for small local models"
 license = "MIT AND Apache-2.0"
 repository = "https://github.com/golba98/GiCo"
 readme = "README.md"
+keywords = ["cli", "shell", "terminal", "ollama", "assistant"]
+categories = ["command-line-utilities"]
+exclude = ["/.github", "/evaluation"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
