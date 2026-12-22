@@ -35,3 +35,13 @@ pub fn is_device(path: &Path) -> bool {
     }
     path.canonicalize().is_ok_and(|real| device(&real))
 }
+
+/// The words of a request, with quotes as in a shell.
+pub fn words(text: &str) -> Option<Vec<String>> {
+    shlex::split(text)
+}
+
+/// A path in the form in which two texts for the same file are equal.
+pub fn comparable(path: &str) -> std::borrow::Cow<'_, str> {
+    path.into()
+}

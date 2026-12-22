@@ -1,5 +1,6 @@
 //! Small compositional grammar for common file queries. Every production consumes
 //! the whole request. Literals retain their spelling and are quoted on rendering.
+use crate::platform::comparable;
 use regex_lite::{Captures, Regex};
 use std::{path::Path, sync::LazyLock};
 
@@ -159,7 +160,7 @@ impl Query {
         if request.chars().any(char::is_control) || request.len() > 4096 {
             return None;
         }
-        let tokens = shlex::split(request.trim().trim_end_matches('?'))?;
+        let tokens = crate::platform::words(request.trim().trim_end_matches('?'))?;
         let sentence = tokens
             .iter()
             .map(|t| t.replace(' ', "\u{1f}"))
@@ -667,16 +668,15 @@ pub(crate) struct CountEvidence {
 
 impl CountEvidence {
     pub fn from_request(request: &str, raw: &crate::context::RawScan) -> Option<Self> {
-        let tokens = shlex::split(request.trim().trim_end_matches('?'))?;
+        let tokens = crate::platform::words(request.trim().trim_end_matches('?'))?;
         let mut path = None;
         let mut unit = None;
         let mut asks_quantity = false;
         for token in tokens {
-            if raw
-                .entries
-                .iter()
-                .any(|e| e.path == token && raw.environment.cwd.join(&e.path).is_file())
-            {
+            if raw.entries.iter().any(|e| {
+                comparable(&e.path) == comparable(&token)
+                    && raw.environment.cwd.join(&e.path).is_file()
+            }) {
                 if path.replace(token).is_some() {
                     return None;
                 }

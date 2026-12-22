@@ -2,9 +2,10 @@
 
 use crate::platform::key_store::{self, Names};
 
-const NAMES: Names = Names {
-    store: "Credential Manager",
-};
+/// What the user knows the store as.
+pub const KEY_STORE: &str = "Credential Manager";
+
+const NAMES: Names = Names { store: KEY_STORE };
 
 /// None if no key is saved.
 pub fn read_key() -> Result<Option<String>, String> {

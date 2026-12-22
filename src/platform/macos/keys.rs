@@ -2,7 +2,10 @@
 
 use crate::platform::key_store::{self, Names};
 
-const NAMES: Names = Names { store: "Keychain" };
+/// What the user knows the store as.
+pub const KEY_STORE: &str = "Keychain";
+
+const NAMES: Names = Names { store: KEY_STORE };
 
 /// None if no key is saved.
 pub fn read_key() -> Result<Option<String>, String> {

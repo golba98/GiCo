@@ -263,7 +263,7 @@ impl Tool {
                 };
                 if name.is_empty()
                     || name.len() > 120
-                    || name.contains('/')
+                    || name.contains(std::path::is_separator)
                     || name.chars().any(char::is_control)
                 {
                     return ToolResult::err("invalid command name");

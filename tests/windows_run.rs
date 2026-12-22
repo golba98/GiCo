@@ -116,9 +116,10 @@ $other = Start-Process ping -ArgumentList '-n', '60', '127.0.0.1' -PassThru -NoN
 Set-Content id.txt $other.Id
 Start-Sleep 60";
         let began = Instant::now();
-        let outcome = run(dir, command, 4);
+        // A slow machine needs some of this time to start PowerShell.
+        let outcome = run(dir, command, 10);
         assert!(outcome.timed_out, "{outcome:?}");
-        assert!(began.elapsed() < Duration::from_secs(14));
+        assert!(began.elapsed() < Duration::from_secs(20));
         assert!(!process_exists(started(dir)));
     });
 }
@@ -179,7 +180,9 @@ fn enter_runs_a_command_and_its_code_comes_back() {
         expect(&session, "c cancel");
         session.send("\r");
         expect(&session, "ran é 日本");
+        // GiCo cannot read the errors, so it asks what went wrong.
         expect(&session, "exited with code 3");
+        expect(&session, "say what went wrong");
         expect(&session, "c cancel");
         session.send("c");
         assert_eq!(session.wait(), Some(3));
@@ -238,10 +241,10 @@ fn ctrl_c_ends_only_the_command() {
         session.send("\"code $LASTEXITCODE\"\r");
         expect(&session, "code 130");
         session.send("cmd /c chcp\r");
-        let after = expect(&session, "ready> ");
+        // PowerShell colours what is typed, so the answer comes last.
         let page = before.split("before ").last().unwrap();
         let page = page.split('.').next().unwrap();
-        assert!(after.contains(page), "{before:?} {after:?}");
+        expect(&session, &format!(": {page}"));
         session.send("exit\r");
         session.wait();
     }

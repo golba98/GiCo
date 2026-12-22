@@ -139,3 +139,26 @@ pub fn is_system_dir(path: &Path) -> bool {
 pub fn is_system_file(path: &Path) -> bool {
     system_folders().iter().any(|dir| reaches(dir, path))
 }
+
+/// The words of a request, with quotes as in a shell. Here `\\` separates
+/// folders and does not protect the next letter.
+pub fn words(text: &str) -> Option<Vec<String>> {
+    let mut whole = String::with_capacity(text.len());
+    let mut quote = None;
+    for letter in text.chars() {
+        match (quote, letter) {
+            (None, '\'' | '"') => quote = Some(letter),
+            (Some(open), _) if open == letter => quote = None,
+            // Inside single quotes nothing is special already.
+            (None | Some('"'), '\\') => whole.push('\\'),
+            _ => {}
+        }
+        whole.push(letter);
+    }
+    shlex::split(&whole)
+}
+
+/// A path in the form in which two texts for the same file are equal.
+pub fn comparable(path: &str) -> std::borrow::Cow<'_, str> {
+    path.replace('/', "\\").to_lowercase().into()
+}

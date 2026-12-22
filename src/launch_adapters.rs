@@ -160,7 +160,7 @@ fn python(root: &Path, raw: &RawScan) -> Vec<Launch> {
         .project
         .as_ref()
         .and_then(|project| project.run_command.as_deref())
-        .and_then(shlex::split);
+        .and_then(crate::platform::words);
     if let Some(words) = words.filter(|w| w.len() == 2 && w[0] == write::python()) {
         let path = root.join(&words[1]);
         if let Some(content) = inside(root, &path)

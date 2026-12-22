@@ -3,7 +3,7 @@ use crate::{context::RawScan, intent::Intent};
 
 /// Only literal filenames (including a quoted name with spaces) supplied in the request.
 pub fn requested_files(request: &str) -> Vec<String> {
-    shlex::split(request)
+    crate::platform::words(request)
         .unwrap_or_else(|| request.split_whitespace().map(str::to_owned).collect())
         .into_iter()
         .map(|w| w.trim_end_matches(['?', ',', ';']).to_owned())

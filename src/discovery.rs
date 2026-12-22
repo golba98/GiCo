@@ -1,5 +1,5 @@
 //! A model may inspect evidence or return a proposal. Only the approval pipeline executes it.
-use crate::platform::{System, SYSTEM};
+use crate::platform::{comparable, System, SYSTEM};
 use crate::{
     context::{Context, ContextEngine, RawScan},
     harness::{Harness, OpKind, OpOutcome, Tool},
@@ -76,7 +76,10 @@ fn inspect(raw: &RawScan, tool: &str, value: &str, named_document: Option<&str>)
         "find" => json!(raw
             .entries
             .iter()
-            .filter(|e| e.path.to_lowercase().contains(&value.to_lowercase()))
+            .filter(|e| {
+                let path = comparable(&e.path).to_lowercase();
+                path.contains(&comparable(value).to_lowercase())
+            })
             .take(24)
             .map(|e| &e.path)
             .collect::<Vec<_>>()),
@@ -89,7 +92,7 @@ fn inspect(raw: &RawScan, tool: &str, value: &str, named_document: Option<&str>)
             let named = named_document == Some(value);
             if (!named && raw.project.is_none())
                 || !raw.entries.iter().any(|e| {
-                    e.path == value
+                    comparable(&e.path) == comparable(value)
                         && (matches!(
                             e.kind,
                             crate::context::fs::FileKind::Source
@@ -364,7 +367,13 @@ pub fn interpret(
                 .collect::<Vec<_>>()
         })
         .and_then(|files| match files.as_slice() {
-            [path] if !no_context && raw.entries.iter().any(|entry| &entry.path == path) => {
+            [path]
+                if !no_context
+                    && raw
+                        .entries
+                        .iter()
+                        .any(|entry| comparable(&entry.path) == comparable(path)) =>
+            {
                 Some(path.clone())
             }
             _ => None,
@@ -486,9 +495,9 @@ pub fn interpret(
             |s: &str| !s.trim().is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control);
         match serde_json::from_str::<Turn>(&reply) {
             Ok(Turn::Count { unit, source })
-                if count
-                    .as_ref()
-                    .is_some_and(|e| e.unit == unit && e.path == source) =>
+                if count.as_ref().is_some_and(|e| {
+                    e.unit == unit && comparable(&e.path) == comparable(&source)
+                }) =>
             {
                 harness.record(
                     OpKind::Plan,

@@ -61,7 +61,7 @@ impl<'a> Request<'a> {
                 "debug" | "dev" => Some("dev"),
                 _ => None,
             });
-        let named_profile = shlex::split(request).and_then(|words| {
+        let named_profile = crate::platform::words(request).and_then(|words| {
             words
                 .windows(2)
                 .find(|pair| pair[0].eq_ignore_ascii_case("profile"))
@@ -72,7 +72,7 @@ impl<'a> Request<'a> {
             role,
             profile,
             named_profile,
-            arguments: shlex::split(arguments).unwrap_or_default(),
+            arguments: crate::platform::words(arguments).unwrap_or_default(),
             text,
         }
     }
@@ -149,7 +149,8 @@ fn documented_gui(
             continue;
         };
         for line in readme.lines() {
-            let Some(words) = shlex::split(line.trim().trim_matches('`').trim_start_matches("$ "))
+            let Some(words) =
+                crate::platform::words(line.trim().trim_matches('`').trim_start_matches("$ "))
             else {
                 continue;
             };
@@ -335,7 +336,7 @@ pub fn resolve(raw: &RawScan, request: &Request<'_>) -> Resolution {
         return Resolution::NeedEvidence;
     }
     if request.text.contains(" -- ")
-        && shlex::split(request.text.split_once(" -- ").unwrap().1).is_none()
+        && crate::platform::words(request.text.split_once(" -- ").unwrap().1).is_none()
     {
         return Resolution::Unavailable("Runtime arguments contain an unfinished quote.".into());
     }

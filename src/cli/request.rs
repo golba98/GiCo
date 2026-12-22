@@ -9,7 +9,7 @@ use gico::harness::{Harness, InterruptGuard, OpKind, OpOutcome};
 use gico::llm::{Backend, LlmClient};
 use gico::shell::Shell;
 use gico::verify::{self, Verdict};
-use gico::{interact, ui};
+use gico::{interact, platform, ui};
 
 use super::report::print_context;
 use super::{io_error, Cli};
@@ -668,7 +668,11 @@ fn interact_request(
                         Err(error) => return io_error("refresh evidence after failure", error),
                     };
                     let mut corrected = None;
-                    let ask = runtime_failures <= 2;
+                    // On Windows a command writes to the console itself. Without
+                    // its errors a correction would be a guess, so the user says
+                    // what went wrong.
+                    let unseen = platform::SYSTEM == platform::System::Windows;
+                    let ask = runtime_failures <= 2 && !unseen;
                     if ask {
                         let _raw_mode = match interact::enable_raw_mode() {
                             Ok(guard) => guard,
@@ -705,9 +709,11 @@ fn interact_request(
                             &raw,
                             request,
                             previous,
-                            Some(
-                                format!("Previous run {} · No verified correction. Use r refine, e edit, or c cancel.", failure.summary),
-                            ),
+                            Some(if unseen {
+                                format!("Previous run {} · Press r and say what went wrong, e to edit, or c to cancel.", failure.summary)
+                            } else {
+                                format!("Previous run {} · No verified correction. Use r refine, e edit, or c cancel.", failure.summary)
+                            }),
                         );
                         blocked.report.issues.push(verify::Issue {
                             severity: verify::Severity::Error,

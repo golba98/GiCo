@@ -5,6 +5,9 @@ use std::process::{Command, Stdio};
 
 const ATTRIBUTES: &[&str] = &["application", "gico", "provider", "openai"];
 
+/// What the user knows the store as.
+pub const KEY_STORE: &str = "keyring";
+
 fn keyring(operation: &str) -> Command {
     let mut cmd = Command::new("/usr/bin/timeout");
     cmd.args([

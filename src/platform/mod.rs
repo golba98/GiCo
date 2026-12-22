@@ -34,6 +34,8 @@ pub use system::{
 };
 // What tells files apart
 pub use system::{file_id, file_state, link_state, FileId, FileState};
+// Paths as people type them
+pub use system::{comparable, words};
 // Programs
 pub use system::{find_program, is_program, make_program, program};
 // Running a command
@@ -44,7 +46,7 @@ pub use system::{
 // What a running command does
 pub use system::{can_see_windows, group_members, listening_port, process_exists, window};
 // The API key
-pub use system::{delete_key, read_key, save_key};
+pub use system::{delete_key, read_key, save_key, KEY_STORE};
 // The system itself
 pub use system::{
     is_device, is_same_place, is_system_dir, is_system_file, normalize, os_name, place_key,

@@ -1,5 +1,6 @@
 //! Private project maps. File identity distinguishes worktrees and survives a rename on the same filesystem.
 use super::{cmake, fs, RawScan};
+use crate::platform::comparable;
 use crate::{config, intent, platform};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -173,7 +174,7 @@ fn facts(raw: &RawScan) -> Value {
                     if raw
                         .entries
                         .iter()
-                        .any(|e| e.path == p.trim_start_matches("./"))
+                        .any(|e| comparable(&e.path) == comparable(p.trim_start_matches("./")))
                     {
                         entries.push(json!({"path":p,"source":format!("package.json#{key}")}));
                     }
@@ -592,12 +593,20 @@ pub fn project_for(cwd: &Path, request: &str) -> Result<Option<PathBuf>, String>
         .iter()
         .any(|w| matches!(*w, "this" | "here" | "current"))
         && !requested.contains(" in /")
+        && !request
+            .split_once(" in ")
+            .is_some_and(|(_, place)| Path::new(place).has_root())
     {
         return Ok(ancestor_project(cwd));
     }
     if let Some((_, trailing)) = request.split_once(" in ") {
         let selected = trailing.trim().trim_matches(['\'', '"']);
-        if selected.starts_with('/') || selected.starts_with("./") || selected.starts_with("../") {
+        let below = selected
+            .strip_prefix("..")
+            .or_else(|| selected.strip_prefix('.'));
+        if Path::new(selected).has_root()
+            || below.is_some_and(|rest| rest.starts_with(std::path::is_separator))
+        {
             return crate::platform::canonicalize(&cwd.join(selected))
                 .ok()
                 .filter(|p| p.is_dir())
@@ -809,10 +818,13 @@ pub fn resolve_directory(request: &str, cwd: &Path) -> Result<PathBuf, String> {
         ) {
             return actual(platform::user_folder(&home, label));
         }
-        if let Some(relative) = path.strip_prefix("~/") {
+        let in_home = path
+            .strip_prefix('~')
+            .and_then(|rest| rest.strip_prefix(std::path::is_separator));
+        if let Some(relative) = in_home {
             return actual(home.join(relative));
         }
-        if path.starts_with(['/', '.']) || cwd.join(path).is_dir() {
+        if path.starts_with('.') || Path::new(path).has_root() || cwd.join(path).is_dir() {
             return actual(cwd.join(path));
         }
     }

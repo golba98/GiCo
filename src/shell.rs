@@ -224,6 +224,8 @@ pub fn powershells() -> io::Result<Vec<PowerShell>> {
                  $PROFILE.CurrentUserAllHosts; \"$(Get-ExecutionPolicy)\"; \
                  \"$($PSVersionTable.PSVersion)\"",
             )
+            // PowerShell 7 leaves its own modules here, which 5.1 cannot load.
+            .env_remove("PSModulePath")
             .stdin(std::process::Stdio::null())
             .output()?;
         let text = String::from_utf8_lossy(&output.stdout);

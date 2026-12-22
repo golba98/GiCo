@@ -91,7 +91,7 @@ fn main() -> ExitCode {
             AuthAction::Logout => gico::auth::logout(),
         } {
             Ok(()) => {
-                println!("GiCo OpenAI keyring entry updated.");
+                println!("GiCo OpenAI {} entry updated.", gico::platform::KEY_STORE);
                 ExitCode::SUCCESS
             }
             Err(e) => io_error("authentication", e),

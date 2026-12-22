@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::context::RawScan;
 use crate::intent::{self, Intent};
-use crate::platform::{self, System, SYSTEM};
+use crate::platform::{self, comparable, System, SYSTEM};
 use crate::verify::{self, Issue, Report, Severity, Verdict};
 use crate::{discovery::Reply, plan};
 
@@ -427,6 +427,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
     let lower = request.to_lowercase();
     let words: Vec<_> = lower.split_whitespace().collect();
     let has = |word: &str| words.contains(&word);
+    let names = |path: &str| comparable(request).contains(&*comparable(path));
     // Stream operations need an actual input. A demonstrative alone cannot
     // identify a file or authorize substituting a directory listing.
     let stream = words
@@ -439,7 +440,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
                 "values" | "rows" | "records" | "lines" | "numbers"
             )
     });
-    let operands = shlex::split(request.trim_end_matches('?')).unwrap_or_default();
+    let operands = crate::platform::words(request.trim_end_matches('?')).unwrap_or_default();
     if stream
         && reference
         && !request.contains(':')
@@ -448,7 +449,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
             entry.kind != crate::context::fs::FileKind::Directory
                 && operands
                     .iter()
-                    .any(|w| w.trim_start_matches("./") == entry.path)
+                    .any(|w| comparable(w.trim_start_matches("./")) == comparable(&entry.path))
         })
     {
         return Some("Which file or values should I use as the input?".into());
@@ -456,8 +457,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
     if intent::classify(request, raw) == Intent::GitLog && raw.git.branch.is_none() {
         return Some("Which repository should I use? There is no Git history here.".into());
     }
-    if (has("attach") || has("attached")) && raw.entries.iter().all(|e| !request.contains(&e.path))
-    {
+    if (has("attach") || has("attached")) && raw.entries.iter().all(|e| !names(&e.path)) {
         return Some(
             "Which file should I read? Provide the missing attachment or its path.".into(),
         );
@@ -472,12 +472,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
     }
     if has("previous")
         && (has("compare") || has("difference"))
-        && raw
-            .entries
-            .iter()
-            .filter(|e| request.contains(&e.path))
-            .count()
-            < 2
+        && raw.entries.iter().filter(|e| names(&e.path)).count() < 2
     {
         return Some("Which previous result or file should I compare with this one?".into());
     }
