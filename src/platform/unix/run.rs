@@ -126,7 +126,7 @@ impl Terminal {
         set_foreground(command)?;
         self.lent = true;
         // It may have stopped because it could not use the terminal.
-        group::signal_process_group_id(command, libc::SIGCONT).map(drop)
+        signal_group(command, libc::SIGCONT).map(drop)
     }
 
     fn take_back(&mut self) {
@@ -159,7 +159,7 @@ impl Terminal {
         syscall(unsafe { libc::kill(0, libc::SIGTSTP) })?;
         // GiCo stops here until `fg` or `bg`.
         self.lend(command)?;
-        group::signal_process_group_id(command, libc::SIGCONT).map(drop)
+        signal_group(command, libc::SIGCONT).map(drop)
     }
 
     /// Pagers such as `less`, and vim when it reads a pipe, take their keys
@@ -200,7 +200,7 @@ impl Terminal {
             for key in &chunk[..usize::try_from(count).unwrap_or(0)] {
                 match signal_for(*key, &theirs) {
                     Some(signal) => {
-                        let _ = group::signal_process_group_id(command, signal);
+                        let _ = signal_group(command, signal);
                     }
                     None => relay.keys.push(*key),
                 }
@@ -276,9 +276,9 @@ struct Stopping {
 
 impl Stopping {
     fn begin(group: libc::pid_t, timed_out: bool) -> Self {
-        let _ = group::signal_process_group_id(group, libc::SIGTERM);
+        let _ = signal_group(group, libc::SIGTERM);
         // A suspended program only sees the request once it continues.
-        let _ = group::signal_process_group_id(group, libc::SIGCONT);
+        let _ = signal_group(group, libc::SIGCONT);
         Self {
             since: Instant::now(),
             timed_out,
@@ -386,12 +386,51 @@ fn open_pty() -> io::Result<(OwnedFd, OwnedFd)> {
 struct ErrorOutput {
     /// None once it has ended, or if the command has the real terminal.
     source: Option<File>,
+    /// Our own copy of the command's side, see `KEEP_OPEN`.
+    theirs: Option<OwnedFd>,
     bytes: HeadTailBuffer<KEPT>,
     /// Rows, columns and pixels last given to the command's pseudo-terminal.
     size: Option<[u16; 4]>,
 }
 
 impl ErrorOutput {
+    /// Give the command a pseudo-terminal of its own for stderr.
+    fn connect(&mut self, command: &mut Command) -> io::Result<()> {
+        let (ours, theirs) = open_pty()?;
+        self.read_from(ours)?;
+        if KEEP_OPEN {
+            self.theirs = Some(theirs.try_clone()?);
+        }
+        command.stderr(Stdio::from(theirs));
+        Ok(())
+    }
+
+    fn pending(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| wait_for(source.as_raw_fd(), libc::POLLIN, Duration::ZERO))
+    }
+
+    /// Read what is left after the command has ended.
+    fn finish(&mut self) -> io::Result<()> {
+        if self.theirs.is_some() {
+            // Everything the command wrote is there already.
+            let deadline = Instant::now() + Duration::from_millis(50);
+            while self.pending() && Instant::now() < deadline {
+                self.forward(Duration::ZERO)?;
+            }
+            self.theirs = None;
+            self.source = None;
+            return Ok(());
+        }
+        // A program left in the background can hold it open after the end.
+        let start = Instant::now();
+        while self.source.is_some() && start.elapsed() < Duration::from_millis(50) {
+            self.forward(Duration::from_millis(5))?;
+        }
+        Ok(())
+    }
+
     fn read_from(&mut self, source: OwnedFd) -> io::Result<()> {
         let fd = source.as_raw_fd();
         unsafe {
@@ -489,12 +528,24 @@ fn show(mut bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// macOS throws away what nobody has read once the last program closes its side
+/// of a pseudo-terminal. Linux keeps it, and reports the end that way.
+const KEEP_OPEN: bool = cfg!(target_os = "macos");
 /// How much of stderr is kept, half from the start and half from the end.
 const KEPT: usize = 4096;
 /// How long to wait for output before looking at the command itself again.
 const PAUSE: Duration = Duration::from_millis(20);
 /// The same while GiCo passes keys on, short enough not to be noticed.
 const KEY_PAUSE: Duration = Duration::from_millis(5);
+
+/// False if the group has no processes any more.
+fn signal_group(group: Group, signal: libc::c_int) -> io::Result<bool> {
+    match group::signal_process_group_id(group, signal) {
+        // macOS says "not permitted" if all of them have ended.
+        Err(_) if !is_running(group) => Ok(false),
+        result => result,
+    }
+}
 
 /// The user's shell, ready to run one command line.
 pub fn shell(command: &str) -> Command {
@@ -533,13 +584,10 @@ pub fn run(
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit());
     let wants_pty = !share_stderr && io::stderr().is_terminal();
-    let pty = wants_pty.then(|| open_pty().ok()).flatten();
-    let on_terminal = pty.is_some();
     let mut stderr = ErrorOutput::default();
-    if let Some((ours, theirs)) = pty {
-        stderr.read_from(ours)?;
+    let on_terminal = wants_pty && stderr.connect(&mut command_builder).is_ok();
+    if on_terminal {
         stderr.follow_window_size();
-        command_builder.stderr(Stdio::from(theirs));
     } else if share_stderr {
         command_builder.stderr(Stdio::inherit());
     } else {
@@ -580,7 +628,7 @@ pub fn run(
                     break Some(status);
                 }
                 ChildState::Stopped(_) if stopping.is_some() => {
-                    let _ = group::signal_process_group_id(pgid, libc::SIGCONT);
+                    let _ = signal_group(pgid, libc::SIGCONT);
                 }
                 ChildState::Stopped(signal) => {
                     if let Some(terminal) = terminal.as_mut() {
@@ -607,7 +655,7 @@ pub fn run(
             if let Some(stopping) = &stopping {
                 if stopping.out_of_patience() {
                     // Fails for a program running as another user, such as sudo.
-                    if group::signal_process_group_id(pgid, libc::SIGKILL).is_err() {
+                    if signal_group(pgid, libc::SIGKILL).is_err() {
                         eprintln!("gico: no permission to stop the command, it is still running");
                         reaped = true;
                         break None;
@@ -624,7 +672,7 @@ pub fn run(
             }
             // The command heard about the new size before stderr had it.
             if on_terminal && stderr.follow_window_size() {
-                let _ = group::signal_process_group_id(pgid, libc::SIGWINCH);
+                let _ = signal_group(pgid, libc::SIGWINCH);
             }
             let mut patience = PAUSE;
             if let (true, Some(terminal), Some(pty)) =
@@ -642,14 +690,10 @@ pub fn run(
             while is_running(pgid) && !stopping.out_of_patience() {
                 stderr.forward(PAUSE)?;
             }
-            let _ = group::signal_process_group_id(pgid, libc::SIGKILL);
+            let _ = signal_group(pgid, libc::SIGKILL);
         }
 
-        // A program left in the background can hold stderr open after the end.
-        let drain_start = Instant::now();
-        while stderr.source.is_some() && drain_start.elapsed() < Duration::from_millis(50) {
-            stderr.forward(Duration::from_millis(5))?;
-        }
+        stderr.finish()?;
         let outcome = outcome(
             status,
             stopping.as_ref().is_some_and(|s| !s.timed_out),
@@ -671,7 +715,7 @@ pub fn run(
     })();
     if !reaped {
         // Never wait for a program that GiCo is not allowed to end.
-        if group::signal_process_group_id(pgid, libc::SIGKILL).is_ok() {
+        if signal_group(pgid, libc::SIGKILL).is_ok() {
             let _ = child.wait();
         }
     }
@@ -699,5 +743,59 @@ fn outcome(
         started,
         cancelled,
         readiness: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Start a command the way `run` does: only the command has its side open.
+    fn start(script: &str) -> (std::process::Child, ErrorOutput) {
+        let mut stderr = ErrorOutput::default();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        unsafe { command.pre_exec(group::set_process_group) };
+        stderr.connect(&mut command).unwrap();
+        (command.spawn().unwrap(), stderr)
+    }
+
+    /// macOS throws away what nobody has read when the command closes its side
+    /// of the terminal.
+    #[test]
+    fn the_last_lines_are_kept_even_if_they_are_read_late() {
+        let start_time = Instant::now();
+        for _ in 0..200 {
+            let (mut child, mut stderr) = start("echo last >&2; exit 3");
+            assert_eq!(child.wait().unwrap().code(), Some(3));
+            stderr.finish().unwrap();
+            assert_eq!(stderr.preview(), "last\n");
+        }
+        // The end of a command is noticed at once.
+        assert!(start_time.elapsed() < Duration::from_secs(8));
+    }
+
+    /// A program left in the background keeps the terminal open. The end of the
+    /// command must not wait for it.
+    #[test]
+    fn a_background_program_does_not_delay_the_end() {
+        let (mut child, mut stderr) = start("sleep 3 & echo last >&2");
+        child.wait().unwrap();
+        let start = Instant::now();
+        stderr.finish().unwrap();
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert_eq!(stderr.preview(), "last\n");
+    }
+
+    /// macOS answers "permission denied" for a group whose processes have all
+    /// ended. That is not a program GiCo may not stop.
+    #[test]
+    fn a_group_that_has_ended_can_be_signalled() {
+        let (mut child, _stderr) = start("exit 0");
+        std::thread::sleep(Duration::from_millis(200));
+        let group = child.id() as Group;
+        assert!(signal_group(group, libc::SIGKILL).is_ok());
+        child.wait().unwrap();
+        assert!(!signal_group(group, libc::SIGKILL).unwrap());
     }
 }
