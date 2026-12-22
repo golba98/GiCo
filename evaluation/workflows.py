@@ -304,12 +304,15 @@ s.server_close(); os.execv('/gico-fixture',['/gico-fixture',*sys.argv[1:]])
             preexec_fn=lambda: limits(bool(sdk) or case["family"] == "typescript"),
         )
         try:
-            p.expect_exact("↵ run · r refine · e edit · c cancel")
+            controls = " · r refine · e edit · c cancel"
+            needs_yes = p.expect_exact(["↵ run" + controls, "y type yes to run" + controls])
             previewed = preview(p.before).strip()
             if previewed != command:
                 p.send("c")
                 return 125, "", f"approval withheld: replay proposed {previewed!r}"
-            p.send("\r")
+            p.send("yes\r" if needs_yes else "\r")
+            if needs_yes:
+                p.expect(r"› yes[^\n]*\n")
             if audit is not None:
                 audit["enter_sent"] = True
             idx = p.expect(

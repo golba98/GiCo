@@ -48,6 +48,7 @@ gico --backend llamacpp --endpoint http://127.0.0.1:8080 --model MODEL setup
 | Key | Action |
 | --- | --- |
 | Enter | Run the displayed command if verification allows it |
+| y | For a destructive or uncheckable command: type the full word `yes` to run it |
 | r | Refine the suggestion with another instruction |
 | e | Edit the command inline and verify it again |
 | c, Escape, Ctrl+C | Cancel |
@@ -63,6 +64,9 @@ gico context --json
 gico verify "cargo test"
 gico --dry-run "build the project"
 ```
+
+`gico verify` checks a command without running it. Its exit code is 0 for valid or
+warning, 3 for confirm (a typed `yes` is needed to run it) and 1 for blocked.
 
 Use `--verbose` for operation details or `--debug` for the inference prompt and
 response. CLI options override environment variables such as `GICO_MODEL`,

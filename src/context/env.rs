@@ -119,6 +119,10 @@ pub fn is_shell_builtin(name: &str) -> bool {
     matches!(
         name,
         "cd" | "echo"
+            | ":"
+            | "break"
+            | "continue"
+            | "times"
             | "printf"
             | "export"
             | "unset"
