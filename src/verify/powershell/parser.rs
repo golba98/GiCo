@@ -62,6 +62,8 @@ impl Running {
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
             .arg(SCRIPT)
             .env_remove("OPENAI_API_KEY")
+            // Windows does not let anybody delete the folder a program is in.
+            .current_dir(host.parent().unwrap_or(Path::new("/")))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

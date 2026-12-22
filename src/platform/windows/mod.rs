@@ -25,7 +25,7 @@ pub use places::{
 };
 pub use programs::{find_program, is_program, make_program};
 pub use run::{keep_from_interrupts, run, Group};
-pub use shell::{dialect, shell};
+pub use shell::{dialect, shell, shell_path};
 pub use watch::{can_see_windows, group_members, listening_port, process_exists, window};
 
 /// Every console can be waited for.

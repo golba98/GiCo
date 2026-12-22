@@ -57,7 +57,7 @@ windows-sys = { version = "0.61", features = [
 
 # The Keychain and the Credential Manager. Linux uses the program `secret-tool`.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
-keyring = "4.2"
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native"] }
 
 [dev-dependencies]
 portable-pty = "0.9"

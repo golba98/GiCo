@@ -12,6 +12,8 @@
 
 mod bash;
 pub mod powershell;
+mod request;
+mod shared;
 
 use std::path::{Path, PathBuf};
 
@@ -113,19 +115,18 @@ impl Report {
     }
 }
 
+/// Get the checker ready while something else is waited for, such as the model.
+pub fn prepare() {
+    if platform::dialect() == Dialect::PowerShell {
+        std::thread::spawn(powershell::prepare);
+    }
+}
+
 /// Verify `command` against the real filesystem rooted at `cwd`.
 pub fn verify(command: &str, cwd: &Path, known: &[FileEntry]) -> Report {
     match platform::dialect() {
         Dialect::Bash => bash::verify(command, cwd, known),
-        Dialect::PowerShell => Report {
-            command: command.to_owned(),
-            issues: vec![Issue {
-                severity: Severity::Error,
-                message: "GiCo cannot check PowerShell commands yet, so it does not run them"
-                    .into(),
-                suggestion: None,
-            }],
-        },
+        Dialect::PowerShell => powershell::verify(command, cwd),
     }
 }
 
@@ -134,7 +135,7 @@ pub fn verify(command: &str, cwd: &Path, known: &[FileEntry]) -> Report {
 pub(crate) fn existing_paths(command: &str, cwd: &Path) -> Vec<(PathBuf, PathBuf)> {
     match platform::dialect() {
         Dialect::Bash => bash::existing_paths(command, cwd),
-        Dialect::PowerShell => Vec::new(),
+        Dialect::PowerShell => powershell::existing_paths(command, cwd),
     }
 }
 
@@ -142,7 +143,7 @@ pub(crate) fn existing_paths(command: &str, cwd: &Path) -> Vec<(PathBuf, PathBuf
 pub(crate) fn literal_words(command: &str) -> Option<Vec<String>> {
     match platform::dialect() {
         Dialect::Bash => bash::literal_words(command),
-        Dialect::PowerShell => None,
+        Dialect::PowerShell => powershell::literal_words(command),
     }
 }
 
@@ -150,7 +151,7 @@ pub(crate) fn literal_words(command: &str) -> Option<Vec<String>> {
 pub fn navigation_target(command: &str, cwd: &Path) -> Option<PathBuf> {
     match platform::dialect() {
         Dialect::Bash => bash::navigation_target(command, cwd),
-        Dialect::PowerShell => None,
+        Dialect::PowerShell => powershell::navigation_target(command, cwd),
     }
 }
 
@@ -158,16 +159,14 @@ pub fn navigation_target(command: &str, cwd: &Path) -> Option<PathBuf> {
 pub fn tokenize(command: &str) -> Vec<String> {
     match platform::dialect() {
         Dialect::Bash => bash::tokenize(command),
-        Dialect::PowerShell => Vec::new(),
+        Dialect::PowerShell => powershell::tokenize(command),
     }
 }
 
 /// Signs that a command does not do what was asked.
 pub fn intent_issues(request: &str, command: &str) -> Vec<Issue> {
-    match platform::dialect() {
-        Dialect::Bash => bash::intent_issues(request, command),
-        Dialect::PowerShell => Vec::new(),
-    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    intent_issues_at(crate::intent::classify_str(request), request, command, &cwd)
 }
 
 pub(crate) fn intent_issues_at(
@@ -176,16 +175,18 @@ pub(crate) fn intent_issues_at(
     command: &str,
     cwd: &Path,
 ) -> Vec<Issue> {
-    match platform::dialect() {
-        Dialect::Bash => bash::intent_issues_at(intent, request, command, cwd),
-        Dialect::PowerShell => Vec::new(),
-    }
+    let facts = match platform::dialect() {
+        Dialect::Bash => bash::facts(command, cwd),
+        Dialect::PowerShell => powershell::facts(command, cwd),
+    };
+    request::issues(intent, request, command, cwd, &facts)
 }
 
 /// True if the command shows something page by page through `sudo`.
 pub(crate) fn pages_through_sudo(command: &str) -> bool {
     match platform::dialect() {
         Dialect::Bash => bash::pages_through_sudo(command),
+        // Windows has no pager that reads from another terminal.
         Dialect::PowerShell => false,
     }
 }

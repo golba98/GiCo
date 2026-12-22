@@ -8,6 +8,8 @@ pub(super) use crate::platform::{
 };
 use crate::platform::{System, SYSTEM};
 
+pub(super) use crate::verify::shared::{has, CONFIRM_WORDS, REBUILDABLE};
+
 use super::lexer::{is_env_assignment, Word};
 use super::parser::{parse, simple_commands, Node, Simple};
 
@@ -84,58 +86,6 @@ const MACOS_WRAPPERS: &[(&str, &[&str], usize)] = &[
         &["-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s"],
         0,
     ),
-];
-
-/// Commands that destroy something other than a named file. Every word must
-/// appear among the arguments.
-pub(super) const CONFIRM_WORDS: &[(&str, &[&str])] = &[
-    ("docker", &["prune"]),
-    ("docker", &["volume", "rm"]),
-    ("docker", &["down", "-v"]),
-    ("docker", &["down", "--volumes"]),
-    ("podman", &["prune"]),
-    ("podman", &["volume", "rm"]),
-    ("kubectl", &["delete"]),
-    ("terraform", &["destroy"]),
-    ("rsync", &["--delete"]),
-    ("crontab", &["-r"]),
-    ("npm", &["publish"]),
-    ("npm", &["unpublish"]),
-    ("cargo", &["publish"]),
-    ("gh", &["repo", "delete"]),
-    ("gh", &["release", "delete"]),
-    ("userdel", &[]),
-    ("deluser", &[]),
-    ("groupdel", &[]),
-    ("delgroup", &[]),
-    ("dropdb", &[]),
-    ("fdisk", &[]),
-    ("sfdisk", &[]),
-    ("cfdisk", &[]),
-    ("sgdisk", &[]),
-    ("parted", &[]),
-    ("cryptsetup", &["luksFormat"]),
-];
-
-/// Folders a build or a test run recreates.
-pub(super) const REBUILDABLE: &[&str] = &[
-    "build",
-    "dist",
-    "target",
-    "node_modules",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".tox",
-    ".next",
-    ".nuxt",
-    ".parcel-cache",
-    ".turbo",
-    "coverage",
-    "htmlcov",
-    "cmake-build-debug",
-    "cmake-build-release",
 ];
 
 /// Variables the shell sets itself, so their value is unknown here.
@@ -574,18 +524,6 @@ pub(super) fn options(args: &[Word]) -> (Vec<String>, Vec<&Word>) {
         args[..end].iter().partition(|w| w.is_flag());
     operands.extend(args.iter().skip(end + 1));
     (flags.iter().map(|w| w.text()).collect(), operands)
-}
-
-/// Is an option given, alone, in a group like `-rf`, or shortened (`--recurs`)?
-pub(super) fn has(flags: &[String], short: char, long: &str) -> bool {
-    flags.iter().any(|flag| {
-        if flag.starts_with("--") {
-            let flag = flag.split('=').next().unwrap_or(flag);
-            flag.len() > 3 && long.starts_with(flag)
-        } else {
-            flag[1..].contains(short)
-        }
-    })
 }
 
 /// The file name a downloader or `git clone` derives from a URL.

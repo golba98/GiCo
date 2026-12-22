@@ -39,10 +39,14 @@ jobs:
         run: cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Clippy with the benchmark
         run: cargo +stable clippy --locked --all-targets --features bench -- -D warnings
+      # These machines have PowerShell 7, which the checker's tests need.
+      - name: Find PowerShell
+        if: runner.os != 'Windows'
+        run: echo "GICO_PWSH=$(command -v pwsh)" >> "$GITHUB_ENV"
       - name: Tests
         run: cargo +stable test --locked --no-fail-fast
       - name: The real key store
-        if: runner.os != 'Linux'
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
         env:
           GICO_TEST_KEY_STORE: 1
         run: cargo +stable test --locked --test key_store

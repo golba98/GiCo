@@ -21,7 +21,7 @@ use super::{Issue, Report, Severity};
 use checker::{Checker, Stdin};
 
 pub(super) use lexer::{literal_words, navigation_target, tokenize};
-pub(super) use request::{intent_issues, intent_issues_at, pages_through_sudo};
+pub(super) use request::{facts, pages_through_sudo};
 
 /// Paths that existed when a candidate was displayed. Recheck these at approval
 /// even if the current scan no longer contains any paths with the same suffix.

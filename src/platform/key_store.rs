@@ -1,7 +1,7 @@
 //! The key store of macOS and Windows. GiCo talks to it itself: every other
 //! program could read a key that is given to a program as an argument.
 
-use keyring::v1::{Entry, Error};
+use keyring::{Entry, Error};
 
 pub struct Names {
     /// What the user knows the store as.

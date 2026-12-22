@@ -552,10 +552,14 @@ pub fn keep_from_interrupts(command: &mut Command) {
     command.process_group(0);
 }
 
+/// The program of the user's shell.
+pub fn shell_path() -> std::path::PathBuf {
+    std::env::var_os("SHELL").map_or_else(|| "/bin/sh".into(), Into::into)
+}
+
 /// The user's shell, ready to run one command line.
 pub fn shell(command: &str) -> Command {
-    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let mut builder = Command::new(shell);
+    let mut builder = Command::new(shell_path());
     builder.arg("-c").arg(command);
     builder
 }

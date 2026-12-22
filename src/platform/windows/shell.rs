@@ -14,7 +14,7 @@ pub fn dialect() -> Dialect {
 
 /// The hook names the PowerShell that GiCo was called from. Without it, the
 /// new one comes first. Windows always has the old one.
-pub(crate) static HOST: LazyLock<PathBuf> = LazyLock::new(|| {
+static HOST: LazyLock<PathBuf> = LazyLock::new(|| {
     let called_from = std::env::var_os("GICO_POWERSHELL")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute() && path.is_file() && is_powershell(path));
@@ -41,6 +41,11 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -eq 0 -and $Error.Count -and \
 $Error[0].FullyQualifiedErrorId -like 'NativeCommandError*') { exit 0 }
 exit 1";
+
+/// The program of the PowerShell that checks and runs commands.
+pub fn shell_path() -> PathBuf {
+    HOST.clone()
+}
 
 /// PowerShell, ready to run one command.
 pub fn shell(command: &str) -> Command {

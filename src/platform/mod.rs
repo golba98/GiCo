@@ -38,7 +38,7 @@ pub use system::{file_id, file_state, link_state, FileId, FileState};
 pub use system::{find_program, is_program, make_program};
 // Running a command
 pub use system::{
-    dialect, keep_from_interrupts, prepare_input, run, shell, was_interrupted, Group,
+    dialect, keep_from_interrupts, prepare_input, run, shell, shell_path, was_interrupted, Group,
     InterruptGuard,
 };
 // What a running command does

@@ -1,9 +1,12 @@
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
@@ -88,19 +91,62 @@ fn link_text(path: &Path) -> Option<String> {
     (read != 0).then(|| String::from_utf16_lossy(&units))
 }
 
+/// The names in the folders of `PATH`, in lower case. Asking Windows about every
+/// folder and every ending takes long, so the lists are kept for a moment.
+struct Listed {
+    path: std::ffi::OsString,
+    from: PathBuf,
+    at: Instant,
+    folders: Vec<(PathBuf, HashSet<String>)>,
+}
+
+const KEPT: Duration = Duration::from_secs(3);
+
+fn list_folders(path: &OsStr, from: &Path) -> Vec<(PathBuf, HashSet<String>)> {
+    std::env::split_paths(path)
+        .map(|dir| {
+            let dir = from.join(dir);
+            let names = std::fs::read_dir(&dir)
+                .map(|entries| {
+                    entries
+                        .filter_map(|entry| Some(entry.ok()?.file_name().to_str()?.to_lowercase()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (dir, names)
+        })
+        .collect()
+}
+
 /// The file that runs for `name`. Relative folders on `PATH` start at `from`.
 pub fn find_program(from: &Path, name: &str) -> Option<PathBuf> {
+    static LISTED: Mutex<Option<Listed>> = Mutex::new(None);
+    let path = std::env::var_os("PATH")?;
+    let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = listed
+        .as_ref()
+        .is_some_and(|l| l.at.elapsed() < KEPT && l.path == path && l.from == from);
+    if !fresh {
+        *listed = Some(Listed {
+            folders: list_folders(&path, from),
+            from: from.to_owned(),
+            at: Instant::now(),
+            path,
+        });
+    }
     let endings = endings();
-    let complete = ending(Path::new(name)).is_some_and(|ending| endings.contains(&ending));
-    let folders = std::env::var_os("PATH")?;
-    std::env::split_paths(&folders).find_map(|dir| {
-        let dir = from.join(dir);
-        if complete {
-            return Some(dir.join(name)).filter(|path| is_real_file(path));
-        }
-        endings
+    let name = name.to_lowercase();
+    let complete = ending(Path::new(&name)).is_some_and(|ending| endings.contains(&ending));
+    let candidates: Vec<String> = if complete {
+        vec![name]
+    } else {
+        endings.iter().map(|end| format!("{name}{end}")).collect()
+    };
+    listed.as_ref()?.folders.iter().find_map(|(dir, names)| {
+        candidates
             .iter()
-            .map(|ending| dir.join(format!("{name}{ending}")))
+            .filter(|name| names.contains(*name))
+            .map(|name| dir.join(name))
             .find(|path| is_real_file(path))
     })
 }

@@ -9,6 +9,7 @@ use crate::verify::bash::programs::{
     find_starts, has, home, is_device, is_system_dir, is_system_file, normalize, options, reaches,
     real_path, CONFIRM_WORDS, FIND_FILTERS, REBUILDABLE,
 };
+use crate::verify::shared::git_problem;
 use crate::verify::Severity;
 
 /// What `mv` moves away: all operands but the last one, or all of them if the
@@ -415,55 +416,11 @@ impl Checker<'_> {
         };
         let rest = &args[i + 1..];
         let (flags, operands) = options(rest);
-        let force = has(&flags, 'f', "--force");
-        let first = operands.first().map(|w| w.text()).unwrap_or_default();
-        let problem = match subcommand.as_str() {
-            "clean" if force && !has(&flags, 'n', "--dry-run") => {
-                "deletes files that git does not track"
-            }
-            "push"
-                if force
-                    || flags.iter().any(|f| f.starts_with("--force"))
-                    || has(&flags, 'd', "--delete")
-                    || has(&flags, '\0', "--mirror")
-                    || has(&flags, '\0', "--prune")
-                    || operands.iter().any(|w| w.text().starts_with(['+', ':'])) =>
-            {
-                "overwrites or deletes history on the remote"
-            }
-            "reset" if has(&flags, '\0', "--hard") => "discards changes that are not committed",
-            "checkout"
-                if force
-                    || rest.iter().any(|w| w.text() == "--") && !operands.is_empty()
-                    || !has(&flags, 'b', "--orphan")
-                        && operands
-                            .iter()
-                            .any(|w| self.path(w).is_some_and(|path| path.exists())) =>
-            {
-                "discards changes that are not committed"
-            }
-            "switch" if force || has(&flags, '\0', "--discard-changes") => {
-                "discards changes that are not committed"
-            }
-            "restore" if !has(&flags, 'S', "--staged") || has(&flags, 'W', "--worktree") => {
-                "discards changes that are not committed"
-            }
-            "branch" if has(&flags, 'D', "--delete") && (force || has(&flags, 'D', "-D")) => {
-                "deletes a branch even if it is not merged"
-            }
-            "stash" if matches!(first.as_str(), "drop" | "clear") => "deletes stashed changes",
-            "reflog" if matches!(first.as_str(), "expire" | "delete") => {
-                "deletes the history git uses for recovery"
-            }
-            "gc" if flags.iter().any(|f| f.starts_with("--prune=")) => {
-                "deletes the history git uses for recovery"
-            }
-            "filter-branch" | "filter-repo" => "rewrites the history of the repository",
-            "rm" if force => "deletes files with changes that are not committed",
-            "worktree" if first == "remove" && force => {
-                "deletes a working folder with changes that are not committed"
-            }
-            _ => return,
+        let texts: Vec<String> = operands.iter().map(|w| w.text()).collect();
+        let dashes = rest.iter().any(|w| w.text() == "--");
+        let exists = |i: usize| self.path(operands[i]).is_some_and(|path| path.exists());
+        let Some(problem) = git_problem(&subcommand, &flags, &texts, dashes, &exists) else {
+            return;
         };
         self.confirm(
             format!("destructive: 'git {subcommand}' {problem}"),
