@@ -1170,3 +1170,42 @@ fn pty_a_command_that_cannot_start_leaves_gico_in_charge() {
     session.send("c");
     assert_eq!(session.wait(), Some(2));
 }
+
+#[test]
+fn pty_a_window_that_cannot_be_checked_is_not_reported() {
+    let x11 = [("DISPLAY", ":99"), ("XDG_SESSION_TYPE", "x11")];
+    let wayland = [("DISPLAY", ":99"), ("WAYLAND_DISPLAY", "wayland-0")];
+    for desktop in [&[][..], &wayland, &x11] {
+        if desktop == x11 && Path::new("/usr/bin/wmctrl").exists() {
+            continue;
+        }
+        let fixture = tempfile::tempdir().unwrap();
+        cmake_ui_fixture(fixture.path());
+        std::fs::write(
+            fixture.path().join("build-gico-test/src/gui/it-pixel-gui"),
+            "#!/bin/sh\necho STARTED\nsleep 0.8\necho FINISHED\n",
+        )
+        .unwrap();
+        let mut cmd = CommandBuilder::new(gico_bin());
+        cmd.args([
+            "--no-cache",
+            "find the graphical application built by this project and launch it",
+        ]);
+        for name in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"] {
+            cmd.env_remove(name);
+        }
+        for (name, value) in desktop {
+            cmd.env(name, value);
+        }
+        cmd.env("NO_COLOR", "1");
+        cmd.cwd(fixture.path());
+        let mut session = spawn_pty(cmd);
+        session.read_until("c cancel", Duration::from_secs(5));
+        session.send("\r");
+        let output = session.read_until("FINISHED", Duration::from_secs(5));
+        assert!(output.contains("FINISHED"), "{output:?}");
+        let output = session.read_for(Duration::from_millis(400));
+        assert!(!output.contains("unverified"), "{desktop:?}: {output:?}");
+        assert_eq!(session.wait(), Some(0));
+    }
+}
