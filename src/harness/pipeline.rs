@@ -165,6 +165,13 @@ pub fn verify_candidate(
     report
         .issues
         .extend(verify::intent_issues_at(intent, request, &command, cwd));
+    if command.contains(crate::redact::MARK) {
+        report.issues.push(Issue {
+            severity: Severity::Warning,
+            message: "a secret was left out before the model saw this".into(),
+            suggestion: Some(format!("press e and replace {}", crate::redact::MARK)),
+        });
+    }
     let query = crate::query::Query::parse(request);
     if let Some(expected) = query
         .as_ref()

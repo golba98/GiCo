@@ -1,0 +1,133 @@
+//! Shared by the tests: a terminal driven with real keystrokes, and the prompt
+//! a model would get.
+#![allow(dead_code)] // Not every test program uses all of it.
+
+use std::io::{Read, Write};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use portable_pty::{CommandBuilder, PtySize};
+
+pub struct PtySession {
+    pub writer: Box<dyn Write + Send>,
+    pub child: Box<dyn portable_pty::Child + Send + Sync>,
+    pub rx: mpsc::Receiver<u8>,
+    pub master: Box<dyn portable_pty::MasterPty + Send>,
+}
+
+pub fn spawn_pty(cmd: CommandBuilder) -> PtySession {
+    spawn_pty_at_width(cmd, 100)
+}
+
+pub fn spawn_pty_at_width(cmd: CommandBuilder, cols: u16) -> PtySession {
+    let pair = portable_pty::native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("openpty");
+    let child = pair.slave.spawn_command(cmd).expect("spawn");
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().expect("reader");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    for b in &buf[..n] {
+                        if tx.send(*b).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let writer = pair.master.take_writer().expect("writer");
+    PtySession {
+        writer,
+        child,
+        rx,
+        master: pair.master,
+    }
+}
+
+impl PtySession {
+    pub fn send(&mut self, s: &str) {
+        self.writer.write_all(s.as_bytes()).unwrap();
+        self.writer.flush().unwrap();
+    }
+
+    /// Collect output until `needle` appears or timeout elapses.
+    pub fn read_until(&self, needle: &str, timeout: Duration) -> String {
+        let deadline = Instant::now() + timeout;
+        let mut out = Vec::new();
+        while Instant::now() < deadline {
+            match self.rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(b) => {
+                    out.push(b);
+                    if String::from_utf8_lossy(&out).contains(needle) {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// Collect output for a fixed duration.
+    pub fn read_for(&self, dur: Duration) -> String {
+        let deadline = Instant::now() + dur;
+        let mut out = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(b) = self.rx.recv_timeout(Duration::from_millis(50)) {
+                out.push(b);
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    pub fn wait(&mut self) -> Option<i32> {
+        let mut killer = self.child.clone_killer();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return Some(status.exit_code() as i32),
+                Ok(None) => {}
+                Err(_) => return None,
+            }
+            if Instant::now() > deadline {
+                let _ = killer.kill();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// The first message for the model, exactly as it is sent.
+pub fn prompt_for(dir: &std::path::Path, request: &str) -> String {
+    prompt_with_budget(
+        dir,
+        request,
+        gico::context::EngineConfig::default().budget_tokens,
+    )
+}
+
+pub fn prompt_with_budget(dir: &std::path::Path, request: &str, budget_tokens: usize) -> String {
+    let engine = gico::context::ContextEngine::new(gico::context::EngineConfig {
+        cache_dir: None,
+        budget_tokens,
+        ..Default::default()
+    });
+    let raw = engine.scan(dir).unwrap();
+    let client =
+        gico::llm::LlmClient::new(gico::llm::Backend::Ollama, "http://127.0.0.1:9", "fixture");
+    gico::discovery::prompt(&client, &engine, &raw, request, None, false).0
+}

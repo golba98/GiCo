@@ -1,122 +1,22 @@
 //! End-to-end PTY tests: run the real gico binary in a pseudo-terminal with a
 //! mocked model output (GICO_MOCK_COMMAND) and drive it with real keystrokes.
 
-use std::io::{Read, Write};
+mod support;
+
+use std::io::Read;
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize};
+use support::{spawn_pty, spawn_pty_at_width, PtySession};
 
 fn gico_bin() -> &'static str {
     env!("CARGO_BIN_EXE_gico")
 }
 
-struct PtySession {
-    writer: Box<dyn Write + Send>,
-    child: Box<dyn portable_pty::Child + Send + Sync>,
-    rx: mpsc::Receiver<u8>,
-    master: Box<dyn portable_pty::MasterPty + Send>,
-}
-
 fn spawn_gico(dir: &Path, mock_cmd: &str) -> PtySession {
     spawn_gico_with(dir, "do the thing", mock_cmd)
-}
-
-fn spawn_pty(cmd: CommandBuilder) -> PtySession {
-    spawn_pty_at_width(cmd, 100)
-}
-
-fn spawn_pty_at_width(cmd: CommandBuilder, cols: u16) -> PtySession {
-    let pair = portable_pty::native_pty_system()
-        .openpty(PtySize {
-            rows: 24,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .expect("openpty");
-    let child = pair.slave.spawn_command(cmd).expect("spawn");
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().expect("reader");
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 4096];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    for b in &buf[..n] {
-                        if tx.send(*b).is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-    });
-    let writer = pair.master.take_writer().expect("writer");
-    PtySession {
-        writer,
-        child,
-        rx,
-        master: pair.master,
-    }
-}
-
-impl PtySession {
-    fn send(&mut self, s: &str) {
-        self.writer.write_all(s.as_bytes()).unwrap();
-        self.writer.flush().unwrap();
-    }
-
-    /// Collect output until `needle` appears or timeout elapses.
-    fn read_until(&self, needle: &str, timeout: Duration) -> String {
-        let deadline = Instant::now() + timeout;
-        let mut out = Vec::new();
-        while Instant::now() < deadline {
-            match self.rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(b) => {
-                    out.push(b);
-                    if String::from_utf8_lossy(&out).contains(needle) {
-                        break;
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    }
-
-    /// Collect output for a fixed duration.
-    fn read_for(&self, dur: Duration) -> String {
-        let deadline = Instant::now() + dur;
-        let mut out = Vec::new();
-        while Instant::now() < deadline {
-            if let Ok(b) = self.rx.recv_timeout(Duration::from_millis(50)) {
-                out.push(b);
-            }
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    }
-
-    fn wait(&mut self) -> Option<i32> {
-        let mut killer = self.child.clone_killer();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => return Some(status.exit_code() as i32),
-                Ok(None) => {}
-                Err(_) => return None,
-            }
-            if Instant::now() > deadline {
-                let _ = killer.kill();
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
 }
 
 fn fixture_dir() -> tempfile::TempDir {

@@ -1,5 +1,5 @@
-//! Context engine: collects verified, read-only environment context and
-//! renders compact prompts for small local models.
+//! Context engine: collects verified, read-only facts about the environment.
+//! `discovery` turns them into the prompt.
 
 pub mod cache;
 pub mod cmake;
@@ -124,9 +124,18 @@ impl ContextEngine {
     }
 
     pub fn context_from_scan(&self, raw: &RawScan, request: &str) -> Context {
-        // Reserve room for the fixed template: the file listing gets whatever
-        // budget remains after the environment/project scaffolding.
-        let overhead_ctx = Context {
+        self.context_with_evidence(raw, request).0
+    }
+
+    /// The context, and what is remembered about the project. The file list gets
+    /// what is left of the budget after the rest of the prompt.
+    pub(crate) fn context_with_evidence(
+        &self,
+        raw: &RawScan,
+        request: &str,
+    ) -> (Context, serde_json::Value) {
+        let budget = self.config.budget_tokens;
+        let mut ctx = Context {
             environment: raw.environment.clone(),
             files: Vec::new(),
             total_discovered: raw.total_discovered,
@@ -136,32 +145,22 @@ impl ContextEngine {
             request: request.to_string(),
             excluded_sensitive: raw.excluded_sensitive,
             excluded_injection: raw.excluded_injection,
-            budget_tokens: self.config.budget_tokens,
-            estimated_tokens: 0,
-            intent: crate::intent::classify(request, raw).label().to_string(),
-            constraints: Vec::new(),
-        };
-        let overhead = prompt::estimate_tokens(&prompt::render(&overhead_ctx));
-        let file_budget = self.config.budget_tokens.saturating_sub(overhead);
-        let files = relevance::select(raw, request, file_budget);
-        let omitted = raw.entries.len().saturating_sub(files.len());
-        let mut ctx = Context {
-            environment: raw.environment.clone(),
-            total_discovered: raw.total_discovered,
-            files,
-            omitted,
-            project: raw.project.clone(),
-            git: raw.git.clone(),
-            request: request.to_string(),
-            excluded_sensitive: raw.excluded_sensitive,
-            excluded_injection: raw.excluded_injection,
-            budget_tokens: self.config.budget_tokens,
+            budget_tokens: budget,
             estimated_tokens: 0,
             intent: crate::intent::classify(request, raw).label().to_string(),
             constraints: build_constraints(&raw.environment.cwd, raw),
         };
-        ctx.estimated_tokens = prompt::estimate_tokens(&prompt::render(&ctx));
-        ctx
+        let evidence = registry::evidence(raw);
+        let prompt_tokens = |ctx: &Context| {
+            let mut facts =
+                crate::discovery::verified_facts(ctx, &evidence, budget.saturating_mul(4));
+            facts["files"] = ctx.files.iter().map(|file| file.path.as_str()).collect();
+            estimate_tokens(&crate::discovery::render(request, &facts, false, None))
+        };
+        ctx.files = relevance::select(raw, request, budget.saturating_sub(prompt_tokens(&ctx)));
+        ctx.omitted = raw.entries.len().saturating_sub(ctx.files.len());
+        ctx.estimated_tokens = prompt_tokens(&ctx);
+        (ctx, evidence)
     }
 
     /// Read-only scan of `dir` (no request scoping, no caching).
@@ -183,11 +182,18 @@ impl ContextEngine {
         raw.project = project::detect(&raw);
         Ok(raw)
     }
+}
 
+impl ContextEngine {
     /// Render the compact prompt for a collected context.
     pub fn render_prompt(&self, ctx: &Context) -> String {
         prompt::render(ctx)
     }
+}
+
+/// Rough size in tokens (characters / 4), the usual estimate for local models.
+fn estimate_tokens(text: &str) -> usize {
+    text.chars().count() / 4 + 1
 }
 
 /// Verified constraints for the model-input contract: CMake build trees that
