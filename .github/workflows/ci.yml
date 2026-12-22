@@ -53,6 +53,9 @@ jobs:
       - name: How long PowerShell takes
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo +stable test --locked --test powershell_parser -- --nocapture
+      - name: Which tools the Windows projects were built with
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo +stable test --locked --test windows_projects -- --nocapture
       - name: Benchmark tests
         run: cargo +stable test --locked --features bench --bin gico-bench
 

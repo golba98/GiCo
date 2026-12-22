@@ -104,15 +104,13 @@ jobs:
           & "$env:NAME\gico.exe" verify "Get-ChildItem -Force"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-Content "$env:NAME\licenses\THIRD-PARTY.txt").Count -lt 1000) { throw 'licences are missing' }
-      # GitHub turns Defender off. This says whether it could be used after all.
+      # Does not stop a release, because a machine may come without Defender.
       - name: Windows Defender
         if: runner.os == 'Windows'
         continue-on-error: true
         shell: powershell
         run: |
           Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion
-          Set-Service WinDefend -StartupType Manual -ErrorAction Continue
-          Start-Service WinDefend -ErrorAction Continue
           Update-MpSignature -ErrorAction Continue
           $scanner = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
           & $scanner -Scan -ScanType 3 -DisableRemediation -File (Resolve-Path "$env:NAME\gico.exe")
