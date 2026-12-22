@@ -38,6 +38,10 @@ fn main() -> ExitCode {
             print!("{}", hook_snippet(Shell::Bash));
             return ExitCode::SUCCESS;
         }
+        Some(Cmd::InitPowershell) => {
+            print!("{}", hook_snippet(Shell::PowerShell));
+            return ExitCode::SUCCESS;
+        }
         Some(Cmd::Completions { shell }) => {
             use clap_complete::{generate, shells};
             // The Bash generator offers hidden commands and options too. In Zsh
@@ -56,9 +60,14 @@ fn main() -> ExitCode {
                 Completion::Bash => generate(shells::Bash, &mut command, "gico", out),
                 Completion::Zsh => generate(shells::Zsh, &mut command, "gico", out),
                 Completion::Fish => generate(shells::Fish, &mut command, "gico", out),
+                Completion::Powershell => generate(shells::PowerShell, &mut command, "gico", out),
             }
             return ExitCode::SUCCESS;
         }
+        Some(Cmd::Setup {
+            remove_powershell: true,
+            ..
+        }) => return cli::setup::powershell(false),
         Some(Cmd::Setup {
             remove_zsh,
             remove_bash,
@@ -168,7 +177,7 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Some(Cmd::InitZsh | Cmd::InitBash | Cmd::Completions { .. }) => {
+        Some(Cmd::InitZsh | Cmd::InitBash | Cmd::InitPowershell | Cmd::Completions { .. }) => {
             unreachable!("handled before config")
         }
         Some(Cmd::Alias { name }) => {
@@ -183,7 +192,11 @@ fn main() -> ExitCode {
                 Err(e) => io_error("save alias", e),
             }
         }
-        Some(Cmd::Preload) => match gico::lifecycle::warm(&cfg) {
+        Some(Cmd::Preload { background: true }) => {
+            let _ = cli::background_preload(&[]);
+            ExitCode::SUCCESS
+        }
+        Some(Cmd::Preload { .. }) => match gico::lifecycle::warm(&cfg) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => io_error("preload", e),
         },

@@ -82,7 +82,17 @@ pub(crate) fn run(cli: &Cli, mut cfg: Config, path: &Path, mut client: LlmClient
     }
     if setup {
         let hooks = match cli.command {
-            Some(Cmd::Setup { zsh, bash, .. }) => [(Shell::Zsh, zsh), (Shell::Bash, bash)],
+            Some(Cmd::Setup {
+                zsh,
+                bash,
+                powershell: with_powershell,
+                ..
+            }) => {
+                if with_powershell && powershell(true) != ExitCode::SUCCESS {
+                    return ExitCode::from(2);
+                }
+                [(Shell::Zsh, zsh), (Shell::Bash, bash)]
+            }
             _ => unreachable!("only setup gets here"),
         };
         for (shell, _) in hooks.into_iter().filter(|(_, wanted)| *wanted) {
@@ -110,6 +120,32 @@ pub(crate) fn run(cli: &Cli, mut cfg: Config, path: &Path, mut client: LlmClient
         Backend::OpenAiCompatible => {
             println!("runner: provider-managed; native preload unavailable")
         }
+    }
+    ExitCode::SUCCESS
+}
+
+/// Add or remove the hook in the profile of every PowerShell.
+pub(crate) fn powershell(enable: bool) -> ExitCode {
+    let found = match gico::shell::powershells() {
+        Ok(found) => found,
+        Err(error) => return io_error("shell configuration", error),
+    };
+    for shell in found {
+        match gico::shell::configure_file(Shell::PowerShell, shell.profile.clone(), enable) {
+            Ok(path) => println!("Updated {} for {}", path.display(), shell.name),
+            Err(error) => return io_error("shell configuration", error),
+        }
+        if enable && !shell.runs_profiles() {
+            println!(
+                "{} does not run profiles yet, because its execution policy is {}. GiCo does not \
+                 change that. To allow your own scripts, run this in {0}:\n  \
+                 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned",
+                shell.name, shell.policy
+            );
+        }
+    }
+    if enable {
+        println!("Open a new terminal to use it.");
     }
     ExitCode::SUCCESS
 }

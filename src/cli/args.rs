@@ -11,7 +11,14 @@ use clap::{error::ErrorKind, Command, Error};
 /// The same arguments, with GiCo's options first and the request after `--`.
 pub fn arrange(command: &Command, args: Vec<OsString>) -> Result<Vec<OsString>, Error> {
     let mut args = args.into_iter();
-    let program = args.next().unwrap_or_else(|| "gico".into());
+    // Without `.exe`, which nobody types.
+    let program = args.next().map_or_else(
+        || "gico".into(),
+        |name| match name.to_str().and_then(|n| n.strip_suffix(".exe")) {
+            Some(name) => name.into(),
+            None => name,
+        },
+    );
     let args: Vec<OsString> = args.collect();
     let mut options = vec![program];
     let mut at = 0;

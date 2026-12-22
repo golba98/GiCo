@@ -1,4 +1,4 @@
-//! The code that `gico init-zsh` and `gico init-bash` print.
+//! The code that `gico init-zsh`, `init-bash` and `init-powershell` print.
 
 use gico::config::Config;
 use gico::llm::Backend;
@@ -63,11 +63,45 @@ gico() {
 }
 "#;
 
+/// The same for PowerShell. A function around `gico` would lose the first `--`
+/// and take `-x=1.2` apart, so this one works through the prompt: GiCo leaves the
+/// approved folder in a file, and the next prompt goes there.
+const POWERSHELL_HOOK_SNIPPET: &str = r#"# GiCo shell integration (opt-in). Add it to your profile with:
+#   gico setup --powershell
+$env:GICO_POWERSHELL = (Get-Process -Id $PID).Path
+if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected -and $env:GICO_TERMINAL -ne "$PID") {
+  $env:GICO_TERMINAL = "$PID"
+  $env:GICO_SESSION = "$PID-$(Get-Random)-$(Get-Random)"
+  $env:GICO_HANDOFF = "$env:LOCALAPPDATA\gico\handoff\$env:GICO_SESSION"
+  gico preload --background
+  $global:GiCoFolder = $PWD.ProviderPath
+  $global:GiCoPrompt = $function:prompt
+  function global:prompt {
+    $worked = $?
+    $code = $global:LASTEXITCODE
+    if ([IO.File]::Exists("$env:GICO_HANDOFF\target")) {
+      $folder = [IO.File]::ReadAllText("$env:GICO_HANDOFF\target").TrimEnd([char] 0)
+      Remove-Item -LiteralPath $env:GICO_HANDOFF -Recurse
+      Set-Location -LiteralPath $folder
+      if ($?) { gico navigation-complete }
+    }
+    if ($PWD.ProviderPath -ne $global:GiCoFolder) {
+      $env:GICO_PREVIOUS_DIR = $global:GiCoFolder
+      $global:GiCoFolder = $PWD.ProviderPath
+    }
+    $global:LASTEXITCODE = $code
+    if (-not $worked) { Write-Error 'failed' -ErrorAction Ignore }
+    & $global:GiCoPrompt
+  }
+}
+"#;
+
 /// The line that loads the model early. A cloud model has nothing to load.
 pub(crate) fn hook_snippet(shell: Shell) -> String {
     let snippet = match shell {
         Shell::Zsh => ZSH_HOOK_SNIPPET,
         Shell::Bash => BASH_HOOK_SNIPPET,
+        Shell::PowerShell => POWERSHELL_HOOK_SNIPPET,
     };
     let cloud = gico::config::path()
         .ok()

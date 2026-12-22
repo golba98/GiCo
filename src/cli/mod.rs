@@ -86,7 +86,7 @@ pub(crate) struct Cli {
     pub(crate) debug: bool,
 
     /// Config file path (default ~/.config/gico/config.toml).
-    #[arg(long)]
+    #[arg(long, help = config_help())]
     pub(crate) config: Option<PathBuf>,
 
     /// Stop an approved command after this many seconds. By default there is
@@ -99,6 +99,20 @@ pub(crate) struct Cli {
     #[arg(long, hide = true)]
     pub(crate) cd_hook_dir: Option<PathBuf>,
 }
+
+impl Cli {
+    /// The folder where an approved `cd` leaves its target for the shell hook.
+    pub(crate) fn handoff(&self) -> Option<PathBuf> {
+        self.cd_hook_dir.clone().or_else(|| {
+            let named = std::env::var_os("GICO_HANDOFF").filter(|_| ON_WINDOWS)?;
+            let folder = PathBuf::from(named);
+            let own = gico::platform::data_dir().ok()?.join("handoff");
+            (folder.parent() == Some(&own)).then_some(folder)
+        })
+    }
+}
+
+const ON_WINDOWS: bool = matches!(gico::platform::SYSTEM, gico::platform::System::Windows);
 
 #[derive(Subcommand)]
 pub(crate) enum Cmd {
@@ -143,17 +157,38 @@ pub(crate) enum Cmd {
         /// Remove GiCo's managed Bash startup entry.
         #[arg(long)]
         remove_bash: bool,
+        /// The same as --zsh, for every PowerShell on this computer.
+        #[arg(long, hide = !ON_WINDOWS, conflicts_with_all = ["remove_zsh", "remove_bash", "remove_powershell"])]
+        powershell: bool,
+        /// Remove GiCo's managed entry from the PowerShell profiles.
+        #[arg(long, hide = !ON_WINDOWS)]
+        remove_powershell: bool,
     },
     /// Warm the configured model using the provider's native idle timer.
-    Preload,
+    Preload {
+        /// Return at once and load it in the background.
+        #[arg(long, hide = true)]
+        background: bool,
+    },
     /// Print the opt-in zsh integration snippet (eval "$(gico init-zsh)").
     InitZsh,
     /// Print the opt-in bash integration snippet (eval "$(gico init-bash)").
     InitBash,
+    /// Print the opt-in PowerShell integration snippet.
+    #[command(hide = !ON_WINDOWS)]
+    InitPowershell,
     /// Print tab completions for a shell.
     Completions { shell: Completion },
     #[command(hide = true)]
     NavigationComplete,
+}
+
+fn config_help() -> &'static str {
+    if ON_WINDOWS {
+        "Config file path (default %APPDATA%\\gico\\config.toml)"
+    } else {
+        "Config file path (default ~/.config/gico/config.toml)"
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -161,12 +196,28 @@ pub(crate) enum Completion {
     Bash,
     Zsh,
     Fish,
+    Powershell,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum AuthAction {
     Login,
     Logout,
+}
+
+/// Load the model while the user goes on, with these options.
+pub(crate) fn background_preload(options: &[std::ffi::OsString]) -> std::io::Result<()> {
+    let mut warm = std::process::Command::new(std::env::current_exe()?);
+    warm.args(options)
+        .arg("preload")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if ON_WINDOWS {
+        // Every program in a console there gets its Ctrl+C.
+        gico::platform::keep_from_interrupts(&mut warm);
+    }
+    warm.spawn().map(drop)
 }
 
 pub(crate) fn parse_command_line() -> Result<Cli, clap::Error> {
