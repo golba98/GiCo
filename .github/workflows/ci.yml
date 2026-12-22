@@ -41,6 +41,11 @@ jobs:
         run: cargo +stable clippy --locked --all-targets --features bench -- -D warnings
       - name: Tests
         run: cargo +stable test --locked --no-fail-fast
+      - name: The real key store
+        if: runner.os != 'Linux'
+        env:
+          GICO_TEST_KEY_STORE: 1
+        run: cargo +stable test --locked --test key_store
       - name: Benchmark tests
         run: cargo +stable test --locked --features bench --bin gico-bench
 

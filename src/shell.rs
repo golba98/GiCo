@@ -1,5 +1,5 @@
 //! Manage only GiCo's marked block in a shell's startup file.
-use crate::platform;
+use crate::platform::{self, System, SYSTEM};
 use std::{
     fs,
     io::{self, Write},
@@ -38,7 +38,29 @@ impl Shell {
     fn startup_file(self) -> io::Result<PathBuf> {
         let zdotdir = std::env::var_os("ZDOTDIR").filter(|_| self == Self::Zsh);
         let folder = zdotdir.map(PathBuf::from).unwrap_or(platform::home()?);
-        Ok(folder.join(format!(".{}rc", self.name())))
+        let files = self.startup_files();
+        let with_hook = files.iter().find(|name| {
+            fs::read_to_string(folder.join(name)).is_ok_and(|text| text.contains(BEGIN))
+        });
+        let existing = || files.iter().find(|name| folder.join(name).exists());
+        let name = with_hook.or_else(existing).unwrap_or(&files[0]);
+        Ok(folder.join(name))
+    }
+
+    /// The files this shell may read in a new terminal, in its own order. It
+    /// reads only the first one that exists.
+    fn startup_files(self) -> &'static [&'static str] {
+        match (self, SYSTEM) {
+            (Self::Zsh, _) => &[".zshrc"],
+            // Terminal on a Mac starts a login shell.
+            (Self::Bash, System::MacOs) => &[".bash_profile", ".bash_login", ".profile"],
+            (Self::Bash, _) => &[".bashrc"],
+        }
+    }
+
+    /// The file that instructions name.
+    pub fn startup_name(self) -> &'static str {
+        self.startup_files()[0]
     }
 }
 

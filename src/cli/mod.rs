@@ -104,7 +104,7 @@ pub(crate) struct Cli {
 pub(crate) enum Cmd {
     /// Show aggregate OpenAI Responses request, token and cost counters.
     Usage,
-    /// Manage the OpenAI key in the desktop Secret Service.
+    /// Manage the OpenAI key in the key store of the system.
     Auth {
         #[command(subcommand)]
         action: AuthAction,

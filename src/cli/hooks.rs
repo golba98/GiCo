@@ -73,9 +73,10 @@ pub(crate) fn hook_snippet(shell: Shell) -> String {
         .ok()
         .and_then(|p| Config::load(&p).ok())
         .is_some_and(|c| Backend::parse(&c.backend) == Some(Backend::OpenAiResponses));
+    let bash_file = format!("~/{}", Shell::Bash.startup_name());
     snippet
         .lines()
         .filter(|line| !(cloud && line.contains("gico preload")))
-        .map(|line| format!("{line}\n"))
+        .map(|line| format!("{}\n", line.replace("~/.bashrc", &bash_file)))
         .collect()
 }

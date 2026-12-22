@@ -33,6 +33,10 @@ regex-lite = "0.1.8"
 rpassword = "7"
 clap_complete = "4"
 
+# The Keychain and the Credential Manager. Linux uses the program `secret-tool`.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+keyring = "4.2"
+
 [dev-dependencies]
 portable-pty = "0.9"
 
