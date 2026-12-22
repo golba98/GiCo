@@ -1,122 +1,204 @@
 # GiCo
 
-GiCo is a Rust terminal assistant for Linux. It turns a request into a shell
-command using evidence from the current directory and, when needed, a small
-local model or an explicitly selected OpenAI provider. You can inspect, refine, or edit the command before running it.
+GiCo turns plain English into a shell command. It looks at the directory you are
+in, checks the command, and runs it only after you approve it.
 
 ```text
-$ gico "list files in this directory"
-  gico › ls -la
+$ gico "run this project"
+  gico › cargo run
+         • CLI · hello/hello
          ↵ run · r refine · e edit · c cancel
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running `target/debug/hello`
+Hello from Rust
+
+$ gico verify "rm -r src"
+command: rm -r src
+verdict: confirm
+[CONFIRM] destructive: recursive deletion of 'src'
+       suggestion: verify the target before running
 ```
 
-## Get started
+Many requests are answered from your project's own files, without a model. For
+the rest GiCo uses a small model on your computer, or OpenAI if you choose it.
 
-Build from the checkout with the stable Rust toolchain. Put Cargo's bin directory
-on your shell's PATH.
+**Supported systems:** Linux on x86_64 and aarch64. macOS and Windows are not
+supported yet.
+
+## Install
+
+Download the program for your computer, check it, and put it on your `PATH`:
 
 ```sh
-cargo install --locked --path . --bin gico --bin gico-bench
+name="gico-linux-$(uname -m)"
+url=https://github.com/golba98/GiCo/releases/latest/download
+curl -fLO "$url/$name.tar.gz"
+curl -fLO "$url/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
+tar xzf "$name.tar.gz"
+install -Dm755 "$name/gico" ~/.local/bin/gico
 gico --version
-gico models
 ```
 
-Select an installed Ollama model once. The following example uses the small
-baseline model. If it is missing, install it with `ollama pull qwen2.5-coder:0.5b`.
+If the shell does not find `gico`, add `~/.local/bin` to your `PATH`.
+
+Or build it with Rust 1.91 or newer and a C compiler:
 
 ```sh
-gico --model qwen2.5-coder:0.5b setup --zsh
-gico status
+cargo install --locked --git https://github.com/golba98/GiCo.git --tag v0.4.0 --bin gico
 ```
 
-Open a new interactive Zsh terminal. GiCo warms the model quietly in the
-background and Ollama releases it after five idle minutes. The shell hook also
-applies approved directory changes to the calling shell. To remove the managed
-startup entry, run `gico setup --remove-zsh`. To keep directory navigation and
-disable startup warming, set `preload = false` in the configuration.
+## Set up
 
-Ollama defaults to `http://127.0.0.1:11434`. For a running llama.cpp server
-with structured output support, use its exact reported model identifier.
+1. Install [Ollama](https://ollama.com/) and get a model. This small one is GiCo's
+   default:
+
+   ```sh
+   ollama pull qwen2.5-coder:0.5b
+   ```
+
+2. Choose the model and add the hook for your shell. GiCo lists the installed
+   models and you pick one:
+
+   ```sh
+   gico setup --bash    # or: gico setup --zsh
+   ```
+
+3. Open a new terminal and try it:
+
+   ```sh
+   gico "list files in this directory"
+   ```
+
+The hook adds a few lines to `~/.bashrc` or `~/.zshrc`. With it, `gico "go to my
+Rust project"` changes the directory of your shell, and GiCo loads the model in the
+background when you open a terminal. Remove it with `gico setup --remove-bash` or
+`gico setup --remove-zsh`.
+
+For tab completion, add one of these to your shell's startup file:
 
 ```sh
-gico --backend llamacpp --endpoint http://127.0.0.1:8080 models
-gico --backend llamacpp --endpoint http://127.0.0.1:8080 --model MODEL setup
+source <(gico completions bash)              # ~/.bashrc
+source <(gico completions zsh)               # ~/.zshrc, after compinit
+gico completions fish | source               # ~/.config/fish/config.fish
+```
+
+For a llama.cpp server with structured output support, start here instead:
+
+```sh
+gico --backend llamacpp --endpoint http://127.0.0.1:8080 setup
 ```
 
 ## Use GiCo
 
 | Key | Action |
 | --- | --- |
-| Enter | Run the displayed command if verification allows it |
-| y | For a destructive or uncheckable command: type the full word `yes` to run it |
-| r | Refine the suggestion with another instruction |
-| e | Edit the command inline and verify it again |
+| Enter | Run the command. This works for **valid** and **warning** |
+| y | For **confirm**: type the full word `yes` to run the command |
+| r | Refine: tell GiCo what to change |
+| e | Edit the command. GiCo checks it again |
 | c, Escape, Ctrl+C | Cancel |
 
-When output is redirected, GiCo prints the suggestion and skips execution.
-It supports `NO_COLOR` and wraps commands and notes to fit the terminal.
+GiCo checks every command and gives it one of four verdicts:
+
+| Verdict | Meaning | Example |
+| --- | --- | --- |
+| **valid** | GiCo found no problem | `cargo test` |
+| **warning** | Read the note first. The command deletes something small, or may not be what you asked for | `rm -r build` |
+| **confirm** | The command can destroy data, or GiCo cannot fully check it | `rm -r src` |
+| **blocked** | The command cannot work or would be a disaster. GiCo does not run it | `cat missing.txt`, `curl … \| sh` |
+
+These checks are a safety net and not a sandbox. An approved command runs with your
+full rights, so read it before you approve it.
+
+While a command runs, Ctrl+C stops it and Ctrl+Z suspends it (`fg` continues). If a
+command fails, GiCo can suggest a correction, which needs a new approval. If the
+output of GiCo is redirected, it prints the suggestion and runs nothing.
 
 ```sh
 gico "compile and run this C++ project"
-gico "find the graphical application built by this project and launch it"
 gico "what is the default profile described in README.md?"
-gico context --json
-gico verify "cargo test"
-gico --dry-run "build the project"
+gico "run this" -- --port 3000       # after --: options for the program
+gico "build the project" --dry-run   # show what a model would get, and stop
+gico verify "cargo test"             # check a command without running it
+gico alias "pixel tools"             # name this project, for use from anywhere
+gico help                            # everything else
 ```
 
-`gico verify` checks a command without running it. Its exit code is 0 for valid or
-warning, 3 for confirm (a typed `yes` is needed to run it) and 1 for blocked.
+`gico verify` exits with 0 for valid and warning, 3 for confirm and 1 for blocked.
 
-Use `--verbose` for operation details or `--debug` for the inference prompt and
-response. CLI options override environment variables such as `GICO_MODEL`,
-`GICO_BACKEND`, `GICO_ENDPOINT`, and `GICO_BUDGET`, which override the corresponding
-keys in `~/.config/gico/config.toml`.
+## What leaves your computer
+
+**With Ollama or llama.cpp: nothing.** GiCo talks only to the server address you
+set, which is your own computer unless you change it.
+
+**With OpenAI**, if you select it, GiCo sends the following for requests that it
+cannot answer by itself. Each time it prints `sent to OpenAI (MODEL)`.
+
+- Your request, and what you type to refine it.
+- Facts about the directory: the path, file names, the kind of project, its build and
+  run commands, and which tools are installed.
+- For a question about a file, a short excerpt of that file.
+- After a command fails, the last part of its error output. **GiCo asks first, every
+  time.**
+
+GiCo removes what looks like a password, key or token from all of this, and leaves
+out files such as `.env` and private keys. It cannot recognise every secret. Use
+`--debug` to see the exact text.
+
+To use OpenAI, save an API key in your desktop's keyring. This needs `secret-tool`.
+Without it, set `OPENAI_API_KEY`.
+
+```sh
+gico auth login               # gico auth logout removes the key
+gico --backend openai setup
+gico usage                    # tokens used, and an estimate of the cost
+```
+
+The model is `gpt-6-luna` unless you choose another one with `--model`. Set how long
+it thinks with `--reasoning-effort low`. Go back to a local model with
+`gico --backend ollama setup`. GiCo never changes the provider by itself.
+
+## Settings
+
+`gico setup` writes `~/.config/gico/config.toml`. The environment variables
+`GICO_MODEL`, `GICO_BACKEND`, `GICO_ENDPOINT` and `GICO_BUDGET` take precedence over
+the file, and options on the command line over both.
 
 ```toml
 model = "qwen2.5-coder:0.5b"
 backend = "ollama"
 endpoint = "http://127.0.0.1:11434"
-budget_tokens = 700
+budget_tokens = 700      # how much of the project a model is told
 context_size = 4096
 max_tokens = 256
 temperature = 0.1
-preload = true
-idle_seconds = 300
+preload = true           # load the model when a terminal opens
+idle_seconds = 300       # then unload it after five idle minutes
+workspace_roots = []     # more directories with projects, as absolute paths
 ```
 
-From a project root, save an alias with `gico alias "pixel tools"`. You can
-then refer to that project from another directory. GiCo keeps generated
-observations in `$XDG_DATA_HOME/gico` (normally `~/.local/share/gico`).
-Each project's `context.json` records the metadata behind its targets and
-recipes. Its separate `preferences.json` holds your aliases, purpose and file
-roles. Refreshing observations preserves those preferences.
+GiCo keeps what it learned about your projects, and the names you gave them, in
+`~/.local/share/gico`.
 
-For a question that names a single discovered project document, source file or
-manifest, GiCo can read a short excerpt before answering. It withholds excerpts
-that appear to contain credentials and asks for the relevant passage instead.
+## Troubleshooting
 
-## How it works
+Start with `gico status`. It shows the settings in use and tests the connection.
 
-- A bounded, read-only scan collects project and environment evidence.
-  Detectors recognize common C/C++, Rust, Python, JavaScript/TypeScript, and Go
-  projects.
-- A deterministic planner handles recognized tasks. Other requests use a
-  compact prompt and a bounded inference loop.
-- The verifier checks commands against the filesystem and flags unsafe
-  patterns. An interactive approval applies to the displayed command and
-  working directory. Approved commands support cancellation and timeouts.
+| Problem | What to do |
+| --- | --- |
+| `Ollama is not running at …` | Start it with `ollama serve`. If it runs on another address, use `--endpoint` |
+| `The model … is not installed` | Install it with the command in the message, or pick another one with `gico setup` |
+| `… did not answer in time` | The model may still be loading. Try again, or use a smaller model |
+| `No model is set` | Run `gico setup` |
+| The suggestion is wrong | Press `r` and say what to change, or use a larger model. The default model is very small |
+| `gico "go to …"` does not change the directory | Install the hook with `gico setup --bash` or `--zsh` and open a new terminal |
+| A request that starts with a dash is an error | Put `--` before it: `gico -- "-v means what?"` |
+| GiCo says nothing about the window of a program | It can check windows only under X11 with `wmctrl` installed |
+| `Secret Service unavailable` | Install `secret-tool` and unlock the keyring, or set `OPENAI_API_KEY` |
 
-Shell verification is heuristic. Approved commands run with the current
-user's permissions, so review them before pressing Enter. GiCo resolves supported launches from project manifests, source entrypoints,
-and documented recipes. It asks for a choice when there are several matching
-targets. Desktop launches require a display server. After a failed command,
-GiCo can refresh its evidence and present a correction for a new approval.
-
-For example, try `gico "show me the GUI in this Rust build"` from a Cargo
-workspace. With the Zsh hook, `gico "go back where I was"` uses the shell's
-previous directory, including manual directory changes. Add absolute paths to
-`workspace_roots` in the GiCo configuration to include other workspaces.
+Report other problems in the [issues](https://github.com/golba98/GiCo/issues). For
+security problems see [SECURITY.md](SECURITY.md).
 
 ## Development
 
@@ -124,56 +206,26 @@ previous directory, including manual directory changes. Add absolute paths to
 git clone https://github.com/golba98/GiCo.git
 cd GiCo
 cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --features bench -- -D warnings
 cargo test --locked
 ```
 
-The tests cover command verification, project detection, and real terminal
-interaction through PTYs. The test suite can run without a model server.
+The tests need no model. They run GiCo in real pseudo-terminals.
 
-To run the local-model benchmark:
+`gico-bench` measures how well a model does. It is not part of a normal install:
 
 ```sh
-cargo run --locked --release --bin gico-bench -- \
+cargo run --locked --release --features bench --bin gico-bench -- \
   --model qwen2.5-coder:0.5b --suite legacy
 ```
 
-The legacy suite has 107 cases and the published holdout suite has 12.
-Use `--suite all --modes full --exec` for both. Some legacy cases still use
-command-pattern checks. For behavioral evaluations, supply a fixture manifest
-and a new output filename. These evaluations require Linux user namespaces,
-Bubblewrap, Python 3 and pexpect.
-
-```sh
-gico-bench --model qwen2.5-coder:0.5b --manifest cases.json --output results.jsonl
-```
-
-The behavioral evaluator records the live proposal and inference trace, then
-replays the proposal through an isolated approval PTY and checks fixture output
-or state. It creates an independent fixture for each case.
+The legacy suite has 107 cases and the holdout suite 12. Use
+`--suite all --modes full --exec` for both. To run your own cases in isolated
+fixtures, use `--manifest cases.json --output results.jsonl`. This needs Linux user
+namespaces, Bubblewrap, Python 3 and pexpect.
 
 ## License
 
-GiCo's original code is available under the [MIT License](LICENSE).
-The distribution also contains Apache-2.0 code from OpenAI Codex and an
-adaptation of MIT-licensed DeepSeek Harness code. See [NOTICE.md](NOTICE.md)
-and [licenses/](licenses/) for attribution and the upstream terms.
-
-### Native OpenAI Responses
-
-GiCo can use a cloud model for requests that need inference. Deterministic requests stay local. When cloud inference is used, the request and the selected project evidence go to the configured OpenAI model. GiCo still verifies the proposal and waits for Enter before executing it.
-
-In an interactive terminal, save a project API key in the desktop Secret Service and select the cloud provider:
-
-```sh
-gico auth login
-gico --backend openai setup
-gico status
-gico usage
-```
-
-Login accepts an existing `OPENAI_API_KEY` or prompts with terminal echo disabled. Linux keyring storage requires `secret-tool` and an unlocked Secret Service. An environment key takes precedence. Use `gico auth logout` to remove the stored entry.
-
-The native backend uses `https://api.openai.com/v1/responses`, with `gpt-6-luna` and reasoning effort `none` by default. Set `--reasoning-effort low` for an individual request or persist it with `setup`. Select a stronger model explicitly with `gico --backend openai --model gpt-6.1-terra --reasoning-effort low "your request"`. Model access depends on the API project. Cloud usage has no local model preload. Usage counters report provider-returned tokens and an estimate at standard short-context list prices.
-
-Use `gico --backend ollama "your request"` for local inference or `gico --backend ollama setup` to restore the saved local selection. A provider error is reported to the terminal. GiCo only switches providers when selected.
+GiCo's original code is available under the [MIT License](LICENSE). It also contains
+Apache-2.0 code from OpenAI Codex and an adaptation of MIT-licensed DeepSeek Harness
+code. See [NOTICE.md](NOTICE.md) and [licenses/](licenses/).
