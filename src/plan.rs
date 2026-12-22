@@ -249,9 +249,8 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
             // Prefer the distribution's native package manager.
             for pm in ["dnf", "apt", "pacman", "zypper", "brew", "apk"] {
                 if env::on_path(pm) {
-                    let sudo = if pm == "brew" { "" } else { "sudo " };
                     return Some(Plan {
-                        command: format!("{sudo}{pm} install {pkg}"),
+                        command: install_command(pm, &pkg),
                         note: None,
                     });
                 }
@@ -271,6 +270,16 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
         }),
         Intent::NavigateDir => navigate_plan(raw, request),
         _ => None,
+    }
+}
+
+/// The command that installs `packages` with this package manager.
+pub fn install_command(manager: &str, packages: &str) -> String {
+    match manager {
+        "brew" => format!("brew install {packages}"),
+        "pacman" => format!("sudo pacman -S {packages}"),
+        "apk" => format!("sudo apk add {packages}"),
+        _ => format!("sudo {manager} install {packages}"),
     }
 }
 
@@ -584,30 +593,22 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
     }
 }
 
-/// Parse Makefile target names (`target:` lines).
+/// The target names a Makefile defines, including several on one line.
 fn makefile_targets(path: &Path) -> Vec<String> {
     let Ok(contents) = crate::context::fs::read_text(path, 500_000) else {
         return Vec::new();
     };
-    let mut targets = Vec::new();
-    for line in contents.lines() {
-        let line = line.trim_end_matches('\r');
-        if line.starts_with('\t') || line.starts_with(' ') || line.is_empty() {
-            continue;
-        }
-        if let Some((name, _)) = line.split_once(':') {
-            let name = name.trim();
-            if !name.is_empty()
-                && name
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '.' || c == '/')
-                && !name.contains('=')
-            {
-                targets.push(name.to_string());
-            }
-        }
-    }
-    targets
+    contents
+        .lines()
+        .filter(|line| !line.starts_with(['\t', ' ', '#']))
+        .filter_map(|line| line.split_once(':'))
+        // `name := value` and `name = a:b` are assignments.
+        .filter(|(names, rest)| {
+            !names.contains('=') && !rest.trim_start_matches(':').starts_with('=')
+        })
+        .flat_map(|(names, _)| names.split_whitespace())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn make_plan(raw: &RawScan, intent: Intent) -> Option<Plan> {
@@ -640,25 +641,19 @@ fn make_plan(raw: &RawScan, intent: Intent) -> Option<Plan> {
                 })
             }
         }
-        Intent::Test => {
-            if targets.iter().any(|t| t == "test" || t == "check") {
-                Some(Plan {
-                    command: "make test".to_string(),
-                    note: None,
-                })
-            } else {
-                Some(Plan {
-                    command: "make".to_string(),
-                    note: Some("no test target in Makefile".to_string()),
-                })
-            }
-        }
-        Intent::Clean => Some(Plan {
-            command: "make clean".to_string(),
-            note: None,
-        }),
+        Intent::Test => make_target(&targets, &["test", "check"]),
+        Intent::Clean => make_target(&targets, &["clean", "mostlyclean"]),
         _ => None,
     }
+}
+
+/// Run the first of `names` that the Makefile defines.
+fn make_target(targets: &[String], names: &[&str]) -> Option<Plan> {
+    let name = names.iter().find(|n| targets.iter().any(|t| t == *n))?;
+    Some(Plan {
+        command: format!("make {name}"),
+        note: None,
+    })
 }
 
 fn cargo_plan(_: &RawScan, intent: Intent, _: &str) -> Option<Plan> {
@@ -781,7 +776,7 @@ fn fallback_cpp(raw: &RawScan, intent: Intent) -> Option<Plan> {
         format!("{compiler} *.cpp -o output")
     };
     match intent {
-        Intent::Build | Intent::Test | Intent::Clean => Some(Plan {
+        Intent::Build => Some(Plan {
             command: build,
             note: None,
         }),

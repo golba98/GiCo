@@ -308,3 +308,60 @@ fn detect_intent_mapping() {
     );
     assert_eq!(intent::classify_str("florb the widget"), Intent::Ambiguous);
 }
+
+// --- commands that match the project's real tools ----------------------------
+
+#[test]
+fn make_uses_the_target_that_exists() {
+    for (targets, tests, clean) in [
+        ("test:\n\nclean:\n", Some("make test"), Some("make clean")),
+        (
+            "check:\n\nmostlyclean:\n",
+            Some("make check"),
+            Some("make mostlyclean"),
+        ),
+        // `distclean` also deletes the configuration, so GiCo never picks it.
+        (
+            "check lint: main.o\n\ndistclean::\n",
+            Some("make check"),
+            None,
+        ),
+        (
+            "test check:\n\nclean distclean:\n",
+            Some("make test"),
+            Some("make clean"),
+        ),
+        // An assignment is not a target, and building is not testing.
+        ("test := yes\nclean ::= yes\nall:\n", None, None),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "Makefile", targets);
+        write(tmp.path(), "main.c", "int main(void) {}");
+        let command = |request| plan_in(tmp.path(), request).map(|p| p.command);
+        assert_eq!(command("run the tests").as_deref(), tests, "{targets:?}");
+        assert_eq!(command("clean the build").as_deref(), clean, "{targets:?}");
+    }
+}
+
+#[test]
+fn plain_cpp_sources_are_not_compiled_to_test_or_clean() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "main.cpp", "int main(){}");
+    for request in ["run the tests", "clean the build"] {
+        assert!(plan_in(tmp.path(), request).is_none(), "{request}");
+    }
+}
+
+#[test]
+fn each_package_manager_gets_its_own_install_command() {
+    for (manager, expected) in [
+        ("apt", "sudo apt install htop"),
+        ("dnf", "sudo dnf install htop"),
+        ("zypper", "sudo zypper install htop"),
+        ("brew", "brew install htop"),
+        ("pacman", "sudo pacman -S htop"),
+        ("apk", "sudo apk add htop"),
+    ] {
+        assert_eq!(plan::install_command(manager, "htop"), expected);
+    }
+}
