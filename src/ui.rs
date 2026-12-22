@@ -301,7 +301,10 @@ fn suggestion(
     layout.title(command, style);
     let title_lines = layout.lines.len();
     let verdict = report.verdict();
+    // Without a command, the note already says why there is none.
+    let explained = command.trim().is_empty() && note.is_some_and(|note| !note.trim().is_empty());
     match verdict {
+        Verdict::Blocked if explained => {}
         Verdict::Blocked => {
             for issue in report.errors() {
                 layout.note(&format!("blocked: {}", issue.message), |text| {
