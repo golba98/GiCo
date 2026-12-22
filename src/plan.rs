@@ -88,112 +88,25 @@ pub fn plan(raw: &RawScan, request: &str) -> Option<Plan> {
 fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
     let lower = request.to_lowercase();
     let words: Vec<_> = lower
-        .trim_end_matches(['?', '!', '.'])
         .split_whitespace()
+        .map(|w| w.trim_end_matches(['?', '!', '.', ',']))
         .collect();
-    let count = words
-        .iter()
-        .any(|w| matches!(*w, "count" | "many" | "number"));
-    let qualified = words.iter().any(|w| {
-        matches!(
-            *w,
-            "only"
-                | "except"
-                | "excluding"
-                | "under"
-                | "within"
-                | "matching"
-                | "older"
-                | "newer"
-                | "named"
-                | "from"
-                | "since"
-                | "by"
-                | "containing"
-                | "ending"
-                | "starting"
-                | "without"
-        ) || w.contains('/')
-    });
-    if qualified && !matches!(intent, Intent::NavigateDir | Intent::GitLog) {
-        return None;
-    }
-    if count && intent != Intent::InspectProcess {
-        return None;
-    }
-    match intent {
-        Intent::ListDir
-            if words.iter().all(|w| {
-                matches!(
-                    *w,
-                    "list"
-                        | "ls"
-                        | "all"
-                        | "the"
-                        | "files"
-                        | "file"
-                        | "in"
-                        | "this"
-                        | "directory"
-                        | "folder"
-                        | "here"
-                        | "what"
-                        | "is"
-                        | "what's"
-                        | "show"
-                        | "me"
-                        | "contents"
-                        | "of"
-                        | "current"
-                        | "detailed"
-                        | "listing"
-                        | "a"
-                )
-            }) =>
-        {
-            Some(Plan {
-                command: "ls -la".to_string(),
-                note: None,
-            })
-        }
+    let in_repository = raw.git.branch.is_some() && env::on_path("git");
+    let command = match intent {
+        Intent::ListDir => "ls -la".into(),
         Intent::SearchFiles => {
-            let pat = intent::search_pattern(request)?;
-            Some(Plan {
-                command: format!(
-                    "find . -type f -name '{}' -not -path '*/node_modules/*' -not -path '*/.git/*'",
-                    pat.replace('\'', "")
-                ),
-                note: None,
-            })
+            let patterns = intent::search_pattern(request)?;
+            let names = patterns
+                .split(' ')
+                .map(|pattern| format!("-name '{pattern}'"))
+                .collect::<Vec<_>>();
+            let names = match &names[..] {
+                [name] => name.clone(),
+                several => format!("\\( {} \\)", several.join(" -o ")),
+            };
+            format!("find . -type f {names} -not -path '*/node_modules/*' -not -path '*/.git/*'")
         }
         Intent::LargestFiles => {
-            if !words.iter().all(|w| {
-                matches!(
-                    *w,
-                    "which"
-                        | "are"
-                        | "the"
-                        | "files"
-                        | "take"
-                        | "up"
-                        | "what"
-                        | "most"
-                        | "space"
-                        | "size"
-                        | "by"
-                        | "show"
-                        | "me"
-                        | "largest"
-                        | "biggest"
-                        | "list"
-                        | "in"
-                        | "this"
-                        | "directory"
-                        | "log"
-                ) || w.parse::<u32>().is_ok()
-            }) {
-                return None;
-            }
             let limit = words
                 .iter()
                 .find_map(|w| w.parse::<u32>().ok())
@@ -203,74 +116,55 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
             } else {
                 ""
             };
-            Some(Plan {
-                command: format!(
-                    "find . -type f{filter} -printf '%s %p\\n' | sort -rn | head -n {limit}"
-                ),
-                note: None,
-            })
+            format!("find . -type f{filter} -printf '%s %p\\n' | sort -rn | head -n {limit}")
         }
-        Intent::GitStatus if raw.git.branch.is_some() && env::on_path("git") => Some(Plan {
-            command: "git status".to_string(),
-            note: None,
-        }),
-        Intent::GitDiff if raw.git.branch.is_some() && env::on_path("git") => Some(Plan {
-            command: "git diff".to_string(),
-            note: None,
-        }),
-        Intent::GitLog if raw.git.branch.is_some() && env::on_path("git") => Some(Plan {
-            command: history_command(&words, &raw.environment.cwd)?,
-            note: None,
-        }),
+        Intent::GitStatus if in_repository => "git status".into(),
+        Intent::GitDiff if in_repository => "git diff".into(),
+        Intent::GitLog if in_repository => {
+            history_command(&intent::history(request)?, &raw.environment.cwd)?
+        }
         Intent::InspectPort => {
             let port = intent::port_number(request)?;
-            let command = if env::on_path("ss") {
+            if env::on_path("ss") {
                 format!("ss -lntup 'sport = :{port}'")
             } else if env::on_path("lsof") {
                 format!("lsof -i :{port}")
             } else {
                 return None;
-            };
-            Some(Plan {
-                command,
-                note: None,
-            })
+            }
         }
-        Intent::InspectProcess if env::on_path("ps") => Some(Plan {
-            command: if count {
+        Intent::InspectProcess if env::on_path("ps") => {
+            if words.iter().any(|w| matches!(*w, "count" | "many")) {
                 "ps -e -o pid= | wc -l".into()
             } else {
                 "ps aux --sort=-%cpu | head -15".into()
-            },
-            note: None,
-        }),
-        Intent::InstallPackage => {
-            let pkg = intent::package_name(request)?;
-            // Prefer the distribution's native package manager.
-            for pm in ["dnf", "apt", "pacman", "zypper", "brew", "apk"] {
-                if env::on_path(pm) {
-                    return Some(Plan {
-                        command: install_command(pm, &pkg),
-                        note: None,
-                    });
-                }
             }
-            Some(Plan {
-                command: String::new(),
-                note: Some(format!("no supported package manager found for '{pkg}'")),
-            })
         }
-        Intent::DiskUsage if env::on_path("df") => Some(Plan {
-            command: "df -h".to_string(),
-            note: None,
-        }),
-        Intent::MemoryInfo if env::on_path("free") => Some(Plan {
-            command: "free -h".to_string(),
-            note: None,
-        }),
-        Intent::NavigateDir => navigate_plan(raw, request),
-        _ => None,
-    }
+        Intent::InstallPackage => {
+            let packages = intent::package_name(request)?;
+            // Prefer the distribution's native package manager.
+            let Some(manager) = ["dnf", "apt", "pacman", "zypper", "brew", "apk"]
+                .into_iter()
+                .find(|manager| env::on_path(manager))
+            else {
+                return Some(Plan {
+                    command: String::new(),
+                    note: Some(format!(
+                        "no supported package manager found for '{packages}'"
+                    )),
+                });
+            };
+            install_command(manager, &packages)
+        }
+        Intent::DiskUsage if env::on_path("df") => "df -h".into(),
+        Intent::MemoryInfo if env::on_path("free") => "free -h".into(),
+        Intent::NavigateDir => return navigate_plan(raw, request),
+        _ => return None,
+    };
+    Some(Plan {
+        command,
+        note: None,
+    })
 }
 
 /// The command that installs `packages` with this package manager.
@@ -283,56 +177,24 @@ pub fn install_command(manager: &str, packages: &str) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-fn history_command(words: &[&str], cwd: &Path) -> Option<String> {
-    let mut qty = None;
-    let mut file = None;
-    let mut subjects = false;
-    let mut singleton = false;
-    let mut iter = words.iter().copied();
-    while let Some(word) = iter.next() {
-        let number = word.parse::<usize>().ok().or_else(|| {
-            [
-                "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-            ]
-            .iter()
-            .position(|n| *n == word)
-            .map(|n| n + 1)
-        });
-        if let Some(n) = number {
-            if n == 0 || qty.replace(n).is_some() {
-                return None;
-            }
-            continue;
+fn history_command(history: &intent::History, cwd: &Path) -> Option<String> {
+    let format = if history.subjects {
+        "--format=%s"
+    } else {
+        "--oneline"
+    };
+    let mut command = format!("git log {format} -{}", history.limit);
+    if let Some(file) = &history.file {
+        if !cwd.join(file).is_file() {
+            return None;
         }
-        match word {
-            "commit" => singleton = true,
-            "subjects" | "subject" => subjects = true,
-            "newest" | "most" | "only" | "that" | "give" | "display" | "first" | "me," => (),
-            "git" | "commits" | "log" | "history" | "recent" | "last" | "latest" | "the"
-            | "briefly" | "show" | "me" | "list" | "please" | "oneline" => (),
-            "touching" | "affecting" | "changed" | "for" => {
-                let path = iter.next()?.trim_end_matches(',');
-                if !cwd.join(path).is_file() || file.is_some() {
-                    return None;
-                }
-                file = Some(path);
-            }
-            _ => return None,
-        }
-    }
-    let format = if subjects { "--format=%s" } else { "--oneline" };
-    let mut command = format!(
-        "git log {format} -{}",
-        qty.unwrap_or(if singleton { 1 } else { 10 })
-    );
-    if let Some(f) = file {
         command.push_str(" -- ");
-        command.push_str(&shell_quote(f));
+        command.push_str(&shell_quote(file));
     }
     Some(command)
 }
 
+// ---------------------------------------------------------------------------
 // Directory navigation: resolve the destination from filesystem evidence.
 // A child process cannot change the parent shell's cwd, so the plan is a
 // plain `cd <verified path>`; with the opt-in zsh hook (`gico init-zsh`) the

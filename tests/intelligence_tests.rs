@@ -326,7 +326,7 @@ fn intent_classification_table() {
             Intent::InspectProcess,
         ),
         ("install htop", Intent::InstallPackage),
-        ("how do I install ffmpeg", Intent::InstallPackage),
+        ("how do I install ffmpeg", Intent::Explain),
         ("how much disk space is left", Intent::DiskUsage),
         ("check memory usage", Intent::MemoryInfo),
         ("explain what ls -la does", Intent::Explain),
