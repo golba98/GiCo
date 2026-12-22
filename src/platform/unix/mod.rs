@@ -2,6 +2,7 @@
 
 mod files;
 mod folders;
+mod paths;
 mod programs;
 mod run;
 
@@ -10,5 +11,6 @@ pub use files::{
     link_state, open_private, open_to_read, path_bytes, replace, FileId, FileState,
 };
 pub use folders::{cache_dir, config_dir, data_dir, home, preload_dir};
+pub use paths::{is_device, normalize};
 pub use programs::{find_program, is_program, make_program};
 pub use run::{run, shell, was_interrupted, Group, InterruptGuard};

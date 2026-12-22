@@ -11,7 +11,7 @@ use std::time::Duration;
 mod unix;
 
 #[cfg(target_os = "linux")]
-#[path = "linux.rs"]
+#[path = "linux/mod.rs"]
 mod system;
 
 #[cfg(target_os = "macos")]
@@ -33,6 +33,10 @@ pub use system::{find_program, is_program, make_program};
 pub use system::{run, shell, was_interrupted, Group, InterruptGuard};
 // What a running command does
 pub use system::{can_see_windows, group_members, listening_port, process_exists, window};
+// The API key
+pub use system::{delete_key, read_key, save_key};
+// The system itself
+pub use system::{is_device, is_system_dir, is_system_file, normalize, os_name, upgrade_packages};
 
 /// How to run a command.
 pub struct Run<'a> {

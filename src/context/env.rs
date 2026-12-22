@@ -46,17 +46,6 @@ pub fn on_path(name: &str) -> bool {
     crate::platform::find_program(Path::new(""), name).is_some()
 }
 
-fn os_name() -> String {
-    if let Ok(data) = std::fs::read_to_string("/etc/os-release") {
-        for line in data.lines() {
-            if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
-                return v.trim_matches('"').to_string();
-            }
-        }
-    }
-    format!("{} Linux", std::env::consts::OS)
-}
-
 fn shell_name() -> String {
     std::env::var("SHELL")
         .ok()
@@ -78,7 +67,7 @@ pub fn collect(cwd: &Path) -> Environment {
             .collect()
     };
     Environment {
-        os: os_name(),
+        os: crate::platform::os_name(),
         arch: std::env::consts::ARCH.to_string(),
         shell: shell_name(),
         cwd: cwd.to_path_buf(),

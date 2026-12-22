@@ -580,35 +580,9 @@ impl Query {
             })
         };
         match self {
-            Self::UpgradePackages => {
-                use crate::context::env::on_path;
-                // The distro's own metadata takes precedence when multiple managers coexist.
-                let distro = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-                let family = distro
-                    .lines()
-                    .filter(|l| l.starts_with("ID=") || l.starts_with("ID_LIKE="))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .to_lowercase();
-                let cmd = if ["fedora", "rhel", "centos"]
-                    .iter()
-                    .any(|id| family.contains(id))
-                    && on_path("dnf")
-                {
-                    "sudo dnf upgrade"
-                } else if ["debian", "ubuntu"].iter().any(|id| family.contains(id))
-                    && on_path("apt-get")
-                {
-                    "sudo apt-get update && sudo apt-get upgrade"
-                } else if family.contains("arch") && on_path("pacman") {
-                    "sudo pacman -Syu"
-                } else if family.contains("suse") && on_path("zypper") {
-                    "sudo zypper update"
-                } else {
-                    return Err("Which system package manager should handle the upgrade?".into());
-                };
-                Ok(cmd.into())
-            }
+            Self::UpgradePackages => crate::platform::upgrade_packages()
+                .map(str::to_owned)
+                .ok_or_else(|| "Which system package manager should handle the upgrade?".into()),
             Self::Journal {
                 severity,
                 limit,

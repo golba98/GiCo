@@ -1,6 +1,8 @@
 //! What GiCo knows about programs, their options and paths.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+pub(super) use crate::platform::{is_device, is_system_dir, is_system_file, normalize};
 
 use super::lexer::{is_env_assignment, Word};
 use super::parser::{parse, simple_commands, Node, Simple};
@@ -116,11 +118,6 @@ pub(super) const REBUILDABLE: &[&str] = &[
     "htmlcov",
     "cmake-build-debug",
     "cmake-build-release",
-];
-
-const SYSTEM_DIRS: &[&str] = &[
-    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/media", "/mnt",
-    "/opt", "/proc", "/root", "/run", "/sbin", "/snap", "/srv", "/sys", "/usr", "/var", "/var/lib",
 ];
 
 /// Variables the shell sets itself, so their value is unknown here.
@@ -464,34 +461,8 @@ pub(super) fn nodes_download(nodes: &[Node], depth: usize) -> bool {
     commands.iter().any(|c| is_download(c, depth))
 }
 
-/// Resolve `.` and `..` without touching the filesystem.
-pub(super) fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::from("/");
-    for part in path.components() {
-        match part {
-            Component::Normal(name) => out.push(name),
-            Component::ParentDir => {
-                out.pop();
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 pub(super) fn home() -> Option<PathBuf> {
     crate::platform::home().ok()
-}
-
-/// A folder the system needs, or one that holds every home folder.
-pub(super) fn is_system_dir(path: &Path) -> bool {
-    SYSTEM_DIRS.iter().any(|dir| path == Path::new(dir))
-        || path
-            .parent()
-            .is_some_and(|p| p == Path::new("/usr") || p == Path::new("/home"))
-        || ["/boot", "/dev", "/proc", "/sys"]
-            .iter()
-            .any(|dir| path.starts_with(dir) && !path.starts_with("/dev/shm/"))
 }
 
 /// The home folder, or anything above it.
@@ -500,33 +471,6 @@ pub(super) fn is_home(path: &Path) -> bool {
         normalize(&home).starts_with(path)
             || home.canonicalize().is_ok_and(|home| home.starts_with(path))
     })
-}
-
-pub(super) fn is_system_file(path: &Path) -> bool {
-    [
-        "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var",
-    ]
-    .iter()
-    .any(|dir| path.starts_with(dir))
-}
-
-/// Writing here goes to hardware instead of a file.
-pub(super) fn is_device(path: &Path) -> bool {
-    let device = |path: &Path| {
-        path.starts_with("/dev")
-            && path != Path::new("/dev")
-            && !["null", "zero", "full", "tty", "stdin", "stdout", "stderr"]
-                .iter()
-                .any(|name| path == Path::new("/dev").join(name))
-            && !["/dev/fd", "/dev/pts", "/dev/shm"]
-                .iter()
-                .any(|dir| path.starts_with(dir))
-    };
-    let plain = normalize(path);
-    if plain.starts_with("/dev") {
-        return device(&plain);
-    }
-    path.canonicalize().is_ok_and(|real| device(&real))
 }
 
 pub(super) fn is_remote(text: &str) -> bool {
