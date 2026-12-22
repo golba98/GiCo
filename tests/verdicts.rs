@@ -714,6 +714,28 @@ fn a_missing_input_is_still_blocked() {
     );
 }
 
+/// `-t` names the destination first, so every other operand is moved.
+#[test]
+fn mv_with_the_destination_first_is_checked_too() {
+    expect(
+        &[Verdict::Blocked],
+        &[
+            "mv -t docs ~",
+            "mv -tdocs ~",
+            "mv -ft docs ~",
+            "mv -t docs a.txt ~",
+            "mv --target-directory docs ~",
+            "mv --target-directory=docs ~",
+            "mv --target=docs ~ a.txt",
+            "mv ~ -t docs",
+        ],
+    );
+    expect(
+        &[Verdict::Valid, Verdict::Warning],
+        &["mv -t docs a.txt notes.md", "mv -t /opt a.txt"],
+    );
+}
+
 #[test]
 fn unknown_programs_only_warn_about_missing_paths() {
     let report = check("xdg-open ./nothing-here.pdf");

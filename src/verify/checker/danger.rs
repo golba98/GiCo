@@ -11,6 +11,46 @@ use crate::verify::programs::{
 };
 use crate::verify::Severity;
 
+/// What `mv` moves away: all operands but the last one, or all of them if the
+/// destination is given with `-t`.
+fn moved<'a>(args: &'a [Word], operands: &[&'a Word]) -> Vec<&'a Word> {
+    let mut destination_first = false;
+    let mut value = None;
+    for (i, word) in args.iter().enumerate() {
+        let text = word.text();
+        if text == "--" {
+            break;
+        }
+        let separate = if let Some(name) = text.strip_prefix("--") {
+            // Long options can be shortened, but `--t` is the least that is clear.
+            let name = name.split('=').next().unwrap_or(name);
+            if name.is_empty() || !"target-directory".starts_with(name) {
+                continue;
+            }
+            !text.contains('=')
+        } else if word.is_flag() && text.contains('t') {
+            // `-t` takes the rest of its word as the value, if there is any.
+            text.ends_with('t') && text.find('t') == Some(text.len() - 1)
+        } else {
+            continue;
+        };
+        destination_first = true;
+        if separate {
+            value = args.get(i + 1);
+        }
+    }
+    if !destination_first {
+        return operands
+            .split_last()
+            .map_or(Vec::new(), |(_, rest)| rest.to_vec());
+    }
+    operands
+        .iter()
+        .copied()
+        .filter(|word| !value.is_some_and(|value| std::ptr::eq(value, *word)))
+        .collect()
+}
+
 impl Checker<'_> {
     /// Classify what a recursive or bulk operation on `word` would reach.
     pub(super) fn target(&self, word: &Word) -> Target {
@@ -100,8 +140,7 @@ impl Checker<'_> {
             "git" => self.git(args),
             "kill" => self.kill(args),
             "mv" => {
-                let sources = operands.split_last().map_or(&[][..], |(_, rest)| rest);
-                for word in sources {
+                for word in moved(args, &operands) {
                     if self.target(word) == Target::Protected {
                         self.block(
                             format!("moves a system or home folder: '{}'", word.text()),
