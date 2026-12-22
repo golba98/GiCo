@@ -13,17 +13,13 @@ use crate::{discovery::Reply, plan};
 
 use super::{ApprovalPolicy, CancelToken, ExecOutcome, Harness, OpKind, OpOutcome};
 
+/// A folder stays the same one when files in it change.
 #[derive(PartialEq)]
-struct FileIdentity(u64, u64, Option<(u64, i64, i64)>);
+struct FileIdentity(platform::FileId, Option<(u64, (i64, i64))>);
 fn fingerprint(path: &Path) -> Option<FileIdentity> {
-    use std::os::unix::fs::MetadataExt;
-    let md = path.metadata().ok()?;
-    Some(FileIdentity(
-        md.dev(),
-        md.ino(),
-        md.is_file()
-            .then(|| (md.len(), md.ctime(), md.ctime_nsec())),
-    ))
+    let state = platform::file_state(path).ok()?;
+    let contents = state.is_file.then_some((state.len, state.changed));
+    Some(FileIdentity(state.id, contents))
 }
 
 pub struct Candidate {

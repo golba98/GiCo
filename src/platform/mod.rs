@@ -22,3 +22,5 @@ pub use system::{
     copy_permissions, create_private, create_private_dir, is_private_dir, open_private,
     open_to_read, path_bytes, replace,
 };
+// What tells files apart
+pub use system::{file_id, file_state, link_state, FileId, FileState};

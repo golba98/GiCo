@@ -789,18 +789,14 @@ impl Query {
                     } => match_command(&f, pattern, *regex, *exclude, output),
                 };
                 if let Some(dest) = destination {
-                    use std::os::unix::fs::MetadataExt;
                     let name = &dest.path;
                     let d = cwd.join(name);
                     if let Ok(md) = d.symlink_metadata() {
                         if !dest.overwrite || !md.is_file() {
                             return Err(format!("Destination {name} already exists. Specify whether to overwrite it."));
                         }
-                        if cwd
-                            .join(input)
-                            .metadata()
-                            .is_ok_and(|src| (src.dev(), src.ino()) == (md.dev(), md.ino()))
-                        {
+                        let id = |path| crate::platform::file_id(path).ok();
+                        if id(&cwd.join(input)).is_some_and(|src| Some(src) == id(&d)) {
                             return Err(format!("Destination {name} is also the input file."));
                         }
                     }

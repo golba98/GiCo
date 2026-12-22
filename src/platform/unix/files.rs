@@ -1,6 +1,6 @@
 //! GiCo's own files, which only the user may read, and what identifies a file.
 
-use std::fs::{File, OpenOptions, Permissions};
+use std::fs::{File, Metadata, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -68,4 +68,48 @@ pub fn copy_permissions(from: &Path, to: &File) -> io::Result<()> {
 /// A path exactly as the shell hook has to receive it.
 pub fn path_bytes(path: &Path) -> io::Result<Vec<u8>> {
     Ok(path.as_os_str().as_bytes().to_vec())
+}
+
+/// Tells files apart. A file keeps its identity when it is renamed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileId {
+    pub volume: u64,
+    pub index: u64,
+}
+
+pub fn file_id(path: &Path) -> io::Result<FileId> {
+    Ok(file_state(path)?.id)
+}
+
+/// Shows whether a file is still the same one with the same contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileState {
+    pub id: FileId,
+    pub is_file: bool,
+    pub len: u64,
+    /// Seconds and nanoseconds.
+    pub changed: (i64, i64),
+}
+
+impl FileState {
+    fn new(metadata: &Metadata) -> Self {
+        Self {
+            id: FileId {
+                volume: metadata.dev(),
+                index: metadata.ino(),
+            },
+            is_file: metadata.is_file(),
+            len: metadata.len(),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+pub fn file_state(path: &Path) -> io::Result<FileState> {
+    Ok(FileState::new(&path.metadata()?))
+}
+
+/// The same for a symlink itself instead of the file it leads to.
+pub fn link_state(path: &Path) -> io::Result<FileState> {
+    Ok(FileState::new(&path.symlink_metadata()?))
 }

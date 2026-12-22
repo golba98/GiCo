@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -34,8 +33,16 @@ fn now() -> u64 {
         .as_secs()
 }
 fn identity(p: &Path) -> io::Result<String> {
-    let m = p.metadata()?;
-    Ok(format!("{:x}-{:x}", m.dev(), m.ino()))
+    let id = platform::file_id(p)?;
+    Ok(format!("{:x}-{:x}", id.volume, id.index))
+}
+/// Seconds since 1970, or before it as a negative number.
+fn modified(metadata: &std::fs::Metadata) -> Option<i64> {
+    let time = metadata.modified().ok()?;
+    Some(match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.as_secs() as i64,
+        Err(before) => -(before.duration().as_secs() as i64),
+    })
 }
 fn manifest(p: &Path) -> bool {
     MANIFESTS.iter().any(|name| {
@@ -106,8 +113,8 @@ fn signature(raw: &RawScan) -> String {
     }
     for path in manifests.chain(caches).chain(artifacts) {
         path.hash(&mut hash);
-        if let Ok(m) = path.symlink_metadata() {
-            (m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
+        if let Ok(state) = platform::link_state(&path) {
+            (state.id.index, state.len, state.changed).hash(&mut hash);
         }
     }
     format!("{:x}", hash.finish())
@@ -151,7 +158,7 @@ fn facts(raw: &RawScan) -> Value {
     let sources:Vec<_>=raw.entries.iter().filter(|e|e.depth<3 && (MANIFESTS.contains(&e.name.as_str()) ||
         matches!(e.name.as_str(),"main.rs"|"main.py"|"__main__.py"|"main.cpp"|"index.ts"|"index.js"|"README.md")))
         .take(32).map(|e|json!({"path":e.path,"role":if MANIFESTS.contains(&e.name.as_str()) {"manifest"} else if e.name=="README.md" {"documentation"} else {"entrypoint candidate"},
-            "mtime":root.join(&e.path).metadata().ok().map(|m|m.mtime()),"bytes":e.size})).collect();
+            "mtime":root.join(&e.path).metadata().ok().and_then(|m|modified(&m)),"bytes":e.size})).collect();
     let purpose = project_purpose(root);
     let mut entries = Vec::new();
     if let Ok(text) = fs::read_text(&root.join("package.json"), 65536) {
