@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::context::RawScan;
 use crate::intent::{self, Intent};
+use crate::platform;
 use crate::verify::{self, Issue, Report, Severity, Verdict};
 use crate::{discovery::Reply, plan};
 
@@ -119,27 +120,14 @@ impl ApprovedOperation {
 }
 
 fn write_navigation(dir: &Path, target: &Path) -> io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-
-    let metadata = std::fs::symlink_metadata(dir)?;
-    if !dir.is_absolute()
-        || !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o077 != 0
-    {
+    if !dir.is_absolute() || !platform::is_private_dir(dir)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "invalid private navigation directory",
         ));
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join("target"))?;
-    file.write_all(target.as_os_str().as_bytes())?;
+    let mut file = platform::create_private(&dir.join("target"))?;
+    file.write_all(&platform::path_bytes(target)?)?;
     file.write_all(&[0])?;
     Ok(())
 }

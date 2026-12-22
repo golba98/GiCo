@@ -17,3 +17,8 @@ mod system;
 
 // Folders
 pub use system::{cache_dir, config_dir, data_dir, home, preload_dir, user_folder};
+// GiCo's own files
+pub use system::{
+    copy_permissions, create_private, create_private_dir, is_private_dir, open_private,
+    open_to_read, path_bytes, replace,
+};

@@ -1,8 +1,7 @@
-use crate::{config::Config, llm::Backend};
+use crate::{config::Config, llm::Backend, platform};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     hash::{DefaultHasher, Hash, Hasher},
-    os::unix::fs::OpenOptionsExt,
 };
 
 /// Per-runner advisory lock. The OS releases it if the loading client exits.
@@ -37,18 +36,11 @@ pub fn warm(cfg: &Config) -> Result<(), String> {
 }
 
 fn lockfile(endpoint: &str, model: &str, context: u32, role: &str) -> Result<File, String> {
-    let dir = crate::platform::preload_dir().map_err(|e| e.to_string())?;
+    let dir = platform::preload_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut key = DefaultHasher::new();
     (endpoint, model, context).hash(&mut key);
-    OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join(format!("{:x}.{role}.lock", key.finish())))
+    platform::open_private(&dir.join(format!("{:x}.{role}.lock", key.finish())))
         .map_err(|e| e.to_string())
 }
 

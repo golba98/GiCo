@@ -1,8 +1,8 @@
 //! Manage only GiCo's marked block in a shell's startup file.
+use crate::platform;
 use std::{
     fs,
     io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
 };
 
@@ -37,9 +37,7 @@ impl Shell {
 
     fn startup_file(self) -> io::Result<PathBuf> {
         let zdotdir = std::env::var_os("ZDOTDIR").filter(|_| self == Self::Zsh);
-        let folder = zdotdir
-            .map(PathBuf::from)
-            .unwrap_or(crate::platform::home()?);
+        let folder = zdotdir.map(PathBuf::from).unwrap_or(platform::home()?);
         Ok(folder.join(format!(".{}rc", self.name())))
     }
 }
@@ -59,13 +57,7 @@ pub fn configure(shell: Shell, enable: bool) -> io::Result<PathBuf> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("invalid shell config location"))?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(parent.join(format!(".gico-{}.lock", shell.name())))?;
+    let lock = platform::open_private(&parent.join(format!(".gico-{}.lock", shell.name())))?;
     lock.lock()?;
     let old = match fs::read_to_string(&path) {
         Ok(v) => v,
@@ -88,12 +80,10 @@ pub fn configure(shell: Shell, enable: bool) -> io::Result<PathBuf> {
     }
     if old != next {
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-        let mode = fs::metadata(&path).map_or(0o600, |m| m.permissions().mode());
-        tmp.as_file()
-            .set_permissions(fs::Permissions::from_mode(mode))?;
+        platform::copy_permissions(&path, tmp.as_file())?;
         tmp.write_all(next.as_bytes())?;
         tmp.as_file().sync_all()?;
-        tmp.persist(&path)?;
+        platform::replace(tmp, &path)?;
     }
     Ok(path)
 }

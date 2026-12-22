@@ -267,12 +267,8 @@ pub fn classify(name: &str, is_dir: bool) -> FileKind {
 /// Read a regular text file without following a symlink at its final component.
 pub(crate) fn read_text(path: &Path, max_bytes: usize) -> std::io::Result<String> {
     use std::io::{Error, ErrorKind, Read};
-    use std::os::unix::fs::OpenOptionsExt;
 
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let file = crate::platform::open_to_read(path)?;
     if !file.metadata()?.is_file() {
         return Err(Error::new(
             ErrorKind::InvalidData,

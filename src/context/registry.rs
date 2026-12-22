@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     io,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -51,18 +51,8 @@ fn write<T: Serialize>(p: &Path, v: &T) -> io::Result<()> {
     config::private_write(p, &serde_json::to_vec_pretty(v)?)
 }
 fn lock(dir: &Path) -> io::Result<std::fs::File> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join(".lock"))?;
+    platform::create_private_dir(dir)?;
+    let f = platform::open_private(&dir.join(".lock"))?;
     f.lock()?;
     Ok(f)
 }
