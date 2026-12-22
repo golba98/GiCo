@@ -7,9 +7,11 @@
 //! configuration is never selected automatically.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::env::consts::EXE_SUFFIX;
 use std::path::{Component, Path, PathBuf};
 
 use super::fs::{inside, is_sensitive, read_text};
+use crate::platform::{System, SYSTEM};
 
 use serde::{Deserialize, Serialize};
 
@@ -200,7 +202,7 @@ pub fn find_built_executable(project_root: &Path, build_dir: &str, target: &str)
     let mut queue = VecDeque::from([(build, 0)]);
     let mut remaining = 4_096;
     while let Some((dir, depth)) = queue.pop_front() {
-        let candidate = dir.join(target);
+        let candidate = dir.join(format!("{target}{EXE_SUFFIX}"));
         if !candidate.is_symlink() && crate::platform::is_program(&candidate) {
             return candidate
                 .strip_prefix(project_root)
@@ -231,6 +233,26 @@ pub fn find_built_executable(project_root: &Path, build_dir: &str, target: &str)
         queue.extend(children.into_iter().map(|path| (path, depth + 1)));
     }
     None
+}
+
+/// The folder inside each target's folder where this build puts programs. Visual
+/// Studio, which CMake uses on Windows unless told otherwise, has one for each
+/// kind of build.
+pub fn kind_of_build(project_root: &Path, build_dir: &str) -> Option<&'static str> {
+    if SYSTEM != System::Windows {
+        return None;
+    }
+    let cache = read_text(
+        &project_root.join(build_dir).join("CMakeCache.txt"),
+        2_000_000,
+    );
+    let generator = match cache {
+        Ok(cache) => cache_value(&cache, "CMAKE_GENERATOR:INTERNAL"),
+        Err(_) => std::env::var("CMAKE_GENERATOR").ok(),
+    };
+    generator
+        .is_none_or(|name| name.starts_with("Visual Studio") || name.contains("Multi-Config"))
+        .then_some("Debug")
 }
 
 /// Choose the build directory for planning: a valid existing tree when one

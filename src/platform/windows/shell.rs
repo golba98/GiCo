@@ -18,14 +18,17 @@ static HOST: LazyLock<PathBuf> = LazyLock::new(|| {
     let called_from = std::env::var_os("GICO_POWERSHELL")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute() && path.is_file() && is_powershell(path));
-    called_from
-        .or_else(|| find_program(Path::new(r"C:\"), "pwsh"))
-        .unwrap_or_else(|| {
-            let windows = std::env::var_os("SystemRoot")
-                .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-            windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
-        })
+    called_from.unwrap_or_else(|| powershells().swap_remove(0))
 });
+
+/// Every PowerShell on this computer, the new one first.
+pub fn powershells() -> Vec<PathBuf> {
+    let windows =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let old = windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let new = find_program(Path::new(r"C:\"), "pwsh");
+    new.into_iter().chain([old]).collect()
+}
 
 fn is_powershell(path: &Path) -> bool {
     path.file_stem().is_some_and(|name| {

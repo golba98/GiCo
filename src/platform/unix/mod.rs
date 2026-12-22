@@ -19,7 +19,8 @@ pub use files::{
 };
 pub use folders::{cache_dir, config_dir, data_dir, home, preload_dir};
 pub use paths::{is_device, normalize};
-pub use programs::{find_program, is_program, make_program};
+pub use programs::{find_program, is_program, make_program, program};
 pub use run::{
-    keep_from_interrupts, run, shell, shell_path, was_interrupted, Group, InterruptGuard,
+    keep_from_interrupts, powershells, run, shell, shell_path, was_interrupted, Group,
+    InterruptGuard,
 };

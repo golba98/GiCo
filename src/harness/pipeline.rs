@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::context::RawScan;
 use crate::intent::{self, Intent};
-use crate::platform;
+use crate::platform::{self, System, SYSTEM};
 use crate::verify::{self, Issue, Report, Severity, Verdict};
 use crate::{discovery::Reply, plan};
 
@@ -114,6 +114,10 @@ impl ApprovedOperation {
 }
 
 fn write_navigation(dir: &Path, target: &Path) -> io::Result<()> {
+    if SYSTEM == System::Windows {
+        // The hook for PowerShell only says where the folder should be.
+        platform::create_private_dir(dir)?;
+    }
     if !dir.is_absolute() || !platform::is_private_dir(dir)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -341,7 +345,6 @@ pub fn authorize(
         return Err("cancelled".into());
     }
     let policy = match candidate.report.verdict() {
-        _ if !verify::can_check() => ApprovalPolicy::Never,
         Verdict::Blocked => ApprovalPolicy::Never,
         Verdict::Confirm => ApprovalPolicy::TypeYes,
         Verdict::Valid | Verdict::Warning => ApprovalPolicy::Ask,
@@ -664,11 +667,7 @@ pub fn generate_candidate(
                 (OpOutcome::Ok, Preparation::Candidate(candidate))
             }
             Ok(Reply::Argv(argv)) => {
-                let command = argv
-                    .iter()
-                    .map(|a| crate::context::fs::shell_quote(a))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let command = crate::write::program(&argv);
                 let mut candidate = verify_candidate(harness, raw, request, command, None);
                 candidate.argv = Some(argv);
                 (OpOutcome::Ok, Preparation::Candidate(candidate))

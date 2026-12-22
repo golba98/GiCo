@@ -35,11 +35,11 @@ pub use system::{
 // What tells files apart
 pub use system::{file_id, file_state, link_state, FileId, FileState};
 // Programs
-pub use system::{find_program, is_program, make_program};
+pub use system::{find_program, is_program, make_program, program};
 // Running a command
 pub use system::{
-    dialect, keep_from_interrupts, prepare_input, run, shell, shell_path, was_interrupted, Group,
-    InterruptGuard,
+    dialect, keep_from_interrupts, powershells, prepare_input, run, shell, shell_path,
+    was_interrupted, Group, InterruptGuard,
 };
 // What a running command does
 pub use system::{can_see_windows, group_members, listening_port, process_exists, window};

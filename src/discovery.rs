@@ -163,13 +163,36 @@ pub(crate) fn verified_facts(ctx: &Context, evidence: &Value, budget: usize) -> 
 }
 
 /// What models get wrong about this system.
-const ABOUT_SYSTEM: &str = match SYSTEM {
-    System::MacOs => {
-        "This Mac has the BSD tools: sed -i needs '' as its next argument, and find has no \
+fn about_system() -> String {
+    match SYSTEM {
+        System::Linux => String::new(),
+        System::MacOs => {
+            "This Mac has the BSD tools: sed -i needs '' as its next argument, and find has no \
          -printf. Use open instead of xdg-open. There is no apt, systemctl, free or ss.\n"
+                .into()
+        }
+        System::Windows => about_powershell(crate::verify::shell_version().as_deref()),
     }
-    _ => "",
-};
+}
+
+/// The two versions of PowerShell differ, and models mix it up with Bash.
+pub fn about_powershell(version: Option<&str>) -> String {
+    let version = version.unwrap_or("5.1");
+    let old = version.starts_with("5.");
+    let name = if old {
+        "Windows PowerShell"
+    } else {
+        "PowerShell"
+    };
+    let number = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    let steps = if old { "It has no && and no ||. " } else { "" };
+    format!(
+        "Write {name} {number}, never Bash. {steps}There is no grep, sed, awk, head, touch or \
+         sudo. Examples: {{\"kind\":\"shell\",\"command\":\"Get-ChildItem -Recurse -Filter *.log \
+         | Sort-Object Length -Descending | Select-Object -First 5\"}} and \
+         {{\"kind\":\"shell\",\"command\":\"Select-String -Path *.py -Pattern 'TODO'\"}}\n"
+    )
+}
 
 pub(crate) fn render(
     request: &str,
@@ -192,7 +215,7 @@ pub(crate) fn render(
             System::MacOs => "macOS",
             System::Windows => "Windows",
         },
-        ABOUT_SYSTEM,
+        about_system(),
         json!(redact(request)),
         facts
     );
@@ -243,7 +266,7 @@ pub fn prompt(
                 client.max_tokens as usize
                     + request.len()
                     + feedback.map_or(0, |(p, n)| p.len() + n.len())
-                    + ABOUT_SYSTEM.len()
+                    + about_system().len()
                     + 1152,
             ));
     let mut facts = json!({});

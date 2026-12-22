@@ -9,10 +9,22 @@ use std::time::{Duration, Instant};
 
 use gico::verify::powershell::parser::Parser;
 
+/// The very first start on a new machine can take longer than GiCo waits. GiCo
+/// then asks for a typed `yes` and starts the next one.
+fn start(host: &std::path::Path) -> Parser {
+    let parser = Parser::new(host);
+    for _ in 0..5 {
+        if parser.version().is_ok() {
+            break;
+        }
+    }
+    parser
+}
+
 #[test]
 fn it_reads_commands_without_running_them() {
     for host in support::powershells() {
-        let parser = Parser::new(&host);
+        let parser = start(&host);
         let version = parser.version().unwrap();
         let old = version.starts_with("5.1");
         assert!(old || version.starts_with('7'), "{version}");
@@ -29,7 +41,7 @@ fn it_reads_commands_without_running_them() {
 #[test]
 fn text_arrives_unchanged() {
     for host in support::powershells() {
-        let parser = Parser::new(&host);
+        let parser = start(&host);
         for text in [
             "a b  c",
             "quote \" here",
@@ -56,7 +68,7 @@ fn text_arrives_unchanged() {
 #[test]
 fn a_mistake_is_reported() {
     for host in support::powershells() {
-        let parser = Parser::new(&host);
+        let parser = start(&host);
         for text in ["if (", "'open", "| ls", "a b)"] {
             assert!(!parser.parse(text).unwrap().errors.is_empty(), "{text}");
         }
@@ -71,7 +83,7 @@ fn it_is_fast_enough() {
         let mut starts = Vec::new();
         let mut parses = Vec::new();
         for _ in 0..5 {
-            let parser = Parser::new(&host);
+            let parser = start(&host);
             let version = parser.version().unwrap();
             starts.push(parser.started_in());
             for i in 0..20 {

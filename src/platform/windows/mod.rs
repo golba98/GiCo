@@ -23,9 +23,9 @@ pub use places::{
     is_device, is_same_place, is_system_dir, is_system_file, normalize, os_name, place_key,
     program_name, reaches, real_path, upgrade_packages,
 };
-pub use programs::{find_program, is_program, make_program};
+pub use programs::{find_program, is_program, make_program, program};
 pub use run::{keep_from_interrupts, run, Group};
-pub use shell::{dialect, shell, shell_path};
+pub use shell::{dialect, powershells, shell, shell_path};
 pub use watch::{can_see_windows, group_members, listening_port, process_exists, window};
 
 /// Every console can be waited for.

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::platform::{shell_path, System, SYSTEM};
+
 /// Verified environment facts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Environment {
@@ -39,6 +41,7 @@ const RUNTIMES: &[&str] = &[
 ];
 const PKG_MANAGERS: &[&str] = &[
     "cargo", "pip3", "npm", "pnpm", "yarn", "bun", "dotnet", "apt", "dnf", "yum", "pacman", "go",
+    "winget", "scoop", "choco",
 ];
 
 /// True if `name` resolves to an executable file somewhere on PATH.
@@ -47,6 +50,9 @@ pub fn on_path(name: &str) -> bool {
 }
 
 fn shell_name() -> String {
+    if SYSTEM == System::Windows {
+        return basename(&shell_path().with_extension(""));
+    }
     std::env::var("SHELL")
         .ok()
         .and_then(|s| {

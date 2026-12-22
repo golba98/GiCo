@@ -4,6 +4,8 @@ use crate::context::{
     RawScan,
 };
 use crate::intent::Intent;
+use crate::platform::{System, SYSTEM};
+use crate::write;
 use std::path::{Path, PathBuf};
 
 fn json(path: &Path) -> Option<serde_json::Value> {
@@ -129,7 +131,10 @@ fn python(root: &Path, raw: &RawScan) -> Vec<Launch> {
                 .and_then(toml::Value::as_table)
             {
                 for (name, callable) in entries {
-                    let relative = format!("./.venv/bin/{name}");
+                    let relative = match SYSTEM {
+                        System::Windows => format!("./.venv/Scripts/{name}.exe"),
+                        _ => format!("./.venv/bin/{name}"),
+                    };
                     let path = root.join(&relative);
                     if callable.as_str().is_some_and(|s| s.contains(':'))
                         && path.is_file()
@@ -156,7 +161,7 @@ fn python(root: &Path, raw: &RawScan) -> Vec<Launch> {
         .as_ref()
         .and_then(|project| project.run_command.as_deref())
         .and_then(shlex::split);
-    if let Some(words) = words.filter(|w| w.len() == 2 && w[0] == "python3") {
+    if let Some(words) = words.filter(|w| w.len() == 2 && w[0] == write::python()) {
         let path = root.join(&words[1]);
         if let Some(content) = inside(root, &path)
             .then(|| read_text(&path, 64 * 1024).ok())
@@ -167,11 +172,14 @@ fn python(root: &Path, raw: &RawScan) -> Vec<Launch> {
             } else {
                 Role::Cli
             };
-            let venv = root.join(".venv/bin/python");
-            let python = if venv.is_file() {
-                "./.venv/bin/python"
+            let venv = match SYSTEM {
+                System::Windows => "./.venv/Scripts/python.exe",
+                _ => "./.venv/bin/python",
+            };
+            let python = if root.join(venv).is_file() {
+                venv
             } else {
-                "python3"
+                write::python()
             };
             result.push(recipe(
                 &words[1],
@@ -237,7 +245,10 @@ fn dotnet(root: &Path, raw: &RawScan, request: &Request<'_>) -> Vec<Launch> {
             let value = read_text(&path, 65536).ok()?;
             let role = if value.contains("<UseWPF>true") || value.contains("<UseWindowsForms>true")
             {
-                return None;
+                if SYSTEM != System::Windows {
+                    return None;
+                }
+                Role::Gui
             } else if value.contains("Microsoft.NET.Sdk.Web") {
                 Role::Service
             } else if value.contains("<OutputType>Exe</OutputType>") {
@@ -272,15 +283,19 @@ fn dotnet(root: &Path, raw: &RawScan, request: &Request<'_>) -> Vec<Launch> {
 
 fn java(root: &Path, raw: &RawScan) -> Vec<Launch> {
     let mut wrappers = Vec::new();
+    let (maven, gradle) = match SYSTEM {
+        System::Windows => ("./mvnw.cmd", "./gradlew.bat"),
+        _ => ("./mvnw", "./gradlew"),
+    };
     for (file, tool, application, goal) in [
         (
             "pom.xml",
-            "./mvnw",
+            maven,
             "spring-boot-maven-plugin",
             "spring-boot:run",
         ),
-        ("build.gradle", "./gradlew", "application", "run"),
-        ("build.gradle.kts", "./gradlew", "application", "run"),
+        ("build.gradle", gradle, "application", "run"),
+        ("build.gradle.kts", gradle, "application", "run"),
     ] {
         let path = root.join(file);
         let runner = root.join(tool);

@@ -24,6 +24,7 @@ pub mod runtime;
 pub mod shell;
 pub mod ui;
 pub mod verify;
+pub mod write;
 
 mod launch_adapters;
 mod query;

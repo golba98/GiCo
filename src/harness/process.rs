@@ -81,7 +81,7 @@ pub(super) fn exec_program(
     timeout: Duration,
     readiness: Option<Readiness>,
 ) -> io::Result<ExecOutcome> {
-    let mut builder = Command::new(&argv[0]);
+    let mut builder = platform::program(&argv[0], cwd);
     builder.args(&argv[1..]);
     let options = platform::Run {
         cwd,
@@ -97,12 +97,6 @@ fn exec(
     cancel: &CancelToken,
     readiness: Option<Readiness>,
 ) -> io::Result<ExecOutcome> {
-    // Approval refuses this already. Nothing may run that was never checked.
-    if !crate::verify::can_check() {
-        return Err(io::Error::other(
-            "GiCo cannot check commands for this shell, so it does not run them",
-        ));
-    }
     let mut observer = readiness.and_then(Observer::new);
     let mut outcome = platform::run(command, options, cancel, &mut |group| {
         if let Some(observer) = observer.as_mut() {

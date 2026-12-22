@@ -552,6 +552,11 @@ pub fn keep_from_interrupts(command: &mut Command) {
     command.process_group(0);
 }
 
+/// GiCo works with PowerShell only on Windows.
+pub fn powershells() -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
 /// The program of the user's shell.
 pub fn shell_path() -> std::path::PathBuf {
     std::env::var_os("SHELL").map_or_else(|| "/bin/sh".into(), Into::into)

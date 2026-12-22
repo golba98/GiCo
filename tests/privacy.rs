@@ -266,9 +266,9 @@ fn gico(dir: &Path, model: &Model, backend: &str) -> CommandBuilder {
         cmd.args(["--endpoint", &model.endpoint, "--model", "fixture"]);
     }
     cmd.env("GICO_TEST_OPENAI_ENDPOINT", &model.endpoint);
-    cmd.env("HOME", dir);
-    cmd.env("XDG_DATA_HOME", dir.join(".data"));
-    cmd.env("XDG_CONFIG_HOME", dir.join(".settings"));
+    for (name, value) in support::home_settings(dir) {
+        cmd.env(name, value);
+    }
     cmd.env("NO_COLOR", "1");
     cmd.env("SHELL", "/bin/sh");
     cmd.env_remove("GICO_MOCK_COMMAND");
@@ -400,9 +400,7 @@ fn run(dir: &Path, model: &Model, arguments: &[&str]) -> (String, String) {
         .args(arguments)
         .current_dir(dir)
         .env("GICO_TEST_OPENAI_ENDPOINT", &model.endpoint)
-        .env("HOME", dir)
-        .env("XDG_DATA_HOME", dir.join(".data"))
-        .env("XDG_CONFIG_HOME", dir.join(".settings"))
+        .envs(support::home_settings(dir))
         .env_remove("GICO_MOCK_COMMAND")
         .env_remove("OPENAI_API_KEY")
         .output()

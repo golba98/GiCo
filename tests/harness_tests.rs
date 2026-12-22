@@ -1,6 +1,8 @@
 //! Tests for the integrated harness components and the new behaviors:
 //! GUI/CLI target classification, directory navigation, and cd verification.
 
+mod support;
+
 use std::path::Path;
 
 use gico::context::cmake::{self, TargetKind};
@@ -75,14 +77,7 @@ fn gui_launch_request_picks_gui_target_not_cli() {
     );
     write(tmp.path(), "build/CMakeCache.txt", &cache);
     for exe in ["build/mytool-cli", "build/src/gui/mytool-gui"] {
-        let p = tmp.path().join(exe);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        support::make_program(tmp.path(), exe);
     }
     let p = plan_in(
         tmp.path(),
@@ -113,14 +108,7 @@ fn plain_run_prefers_cli_target() {
     );
     write(tmp.path(), "build/CMakeCache.txt", &cache);
     for exe in ["build/mytool-cli", "build/src/gui/mytool-gui"] {
-        let p = tmp.path().join(exe);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        support::make_program(tmp.path(), exe);
     }
     let p = plan_in(tmp.path(), "run this").expect("plan");
     assert!(
@@ -142,7 +130,7 @@ fn navigate_dir_tests_serial() {
     // These mutate $HOME, so they must run in one test (no parallel env races).
     let temp = tempfile::tempdir().unwrap();
     // On macOS the temporary folder is reached through a symlink.
-    let fake_home = temp.path().canonicalize().unwrap();
+    let fake_home = support::real(temp.path());
     write(
         &fake_home,
         "Development/9-Rust/SomeCrate/Cargo.toml",
@@ -154,9 +142,10 @@ fn navigate_dir_tests_serial() {
         "{}",
     );
     write(&fake_home, "readme.txt", "nothing relevant\n");
-    let old_home = std::env::var_os("HOME");
+    let name = support::pick("HOME", "USERPROFILE");
+    let old_home = std::env::var_os(name);
     // SAFETY: single test mutating HOME; restored before assertions end.
-    unsafe { std::env::set_var("HOME", &fake_home) };
+    unsafe { std::env::set_var(name, &fake_home) };
 
     // 1. resolve from filesystem evidence
     let req = "change to my Rust development directory";
@@ -224,8 +213,8 @@ fn navigate_dir_tests_serial() {
     assert_eq!(rep.verdict(), Verdict::Blocked);
 
     match old_home {
-        Some(h) => unsafe { std::env::set_var("HOME", h) },
-        None => unsafe { std::env::remove_var("HOME") },
+        Some(h) => unsafe { std::env::set_var(name, h) },
+        None => unsafe { std::env::remove_var(name) },
     }
 }
 
@@ -243,8 +232,7 @@ fn gui_planning_declines_when_only_the_cli_is_built() {
             root.join("build").display()
         ),
     );
-    write(root, "build/mytool-cli", "#!/bin/sh\nexit 0\n");
-    gico::platform::make_program(&root.join("build/mytool-cli")).unwrap();
+    support::make_program(root, "build/mytool-cli");
     let plan = plan_in(root, "launch the graphical application").unwrap();
     assert!(plan.command.is_empty());
     assert!(plan.note.unwrap().contains("No verified GUI"));
@@ -267,10 +255,13 @@ fn plan_uses_the_selected_targets_docs_without_running_its_help() {
             root.join("build").display()
         ),
     );
-    write(root, "build/converter", "#!/bin/sh\ntouch ran-unapproved\n");
-    gico::platform::make_program(&root.join("build/converter")).unwrap();
+    support::make_program(root, "build/converter");
     let plan = plan_in(root, "run this").unwrap();
-    assert_eq!(plan.command, "./build/converter 'data/my sample.png'");
+    let expected = support::pick(
+        "./build/converter 'data/my sample.png'",
+        r".\build\converter.exe 'data/my sample.png'",
+    );
+    assert_eq!(plan.command, expected);
     assert!(!root.join("ran-unapproved").exists());
     let kinds = cmake::target_kinds(root);
     assert!(kinds
@@ -296,7 +287,7 @@ fn return_home_uses_process_home_without_model_or_project_lookup() {
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_gico"))
             .args(["--no-cache", "--verbose", request])
-            .env("HOME", &home)
+            .envs(support::home_settings(&home))
             .env("GICO_ENDPOINT", "http://127.0.0.1:1")
             .env_remove("GICO_MOCK_COMMAND")
             .current_dir(&cwd)
@@ -308,7 +299,7 @@ fn return_home_uses_process_home_without_model_or_project_lookup() {
             .unwrap()
             .split_whitespace()
             .collect();
-        let resolved = home.canonicalize().unwrap();
+        let resolved = support::real(&home);
         let expected = format!("cd'{}'", resolved.display()).replace(' ', "");
         assert!(preview.contains(&expected), "{request}: {preview}");
         let trace = String::from_utf8(output.stderr).unwrap();

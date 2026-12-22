@@ -19,3 +19,8 @@ pub fn make_program(path: &Path) -> io::Result<()> {
     let mode = path.metadata()?.permissions().mode();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o755))
 }
+
+/// A program, ready to start in `cwd`.
+pub fn program(name: &str, _cwd: &Path) -> std::process::Command {
+    std::process::Command::new(name)
+}

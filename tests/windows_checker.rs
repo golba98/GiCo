@@ -38,6 +38,11 @@ fn every_alias_is_known() {
             .lines()
             .filter_map(|line| line.split_once(' '))
             .map(|(name, command)| (name.to_lowercase(), command.to_lowercase()))
+            // `help` shows what `Get-Help` says, page by page.
+            .map(|(name, command)| match command.as_str() {
+                "help" => (name, "get-help".into()),
+                _ => (name, command),
+            })
             .filter(|(name, command)| {
                 let known = names::alias(name, is_old(&host));
                 // Commands GiCo does not know need a yes under any name.

@@ -1,5 +1,7 @@
 //! The last check before a command runs, below the user interface.
 
+mod support;
+
 use gico::{
     context::ContextEngine,
     harness::{
@@ -9,6 +11,7 @@ use gico::{
     verify::Verdict,
 };
 use std::{fs, path::Path};
+use support::pick;
 
 fn authorize(root: &Path, candidate: &Candidate, answer: Option<&str>) -> Result<(), String> {
     let raw = ContextEngine::new(Default::default()).scan(root).unwrap();
@@ -23,7 +26,8 @@ fn preview(root: &Path, command: &str) -> Candidate {
 #[test]
 fn a_command_that_needs_confirmation_only_accepts_the_word_yes() {
     let dir = tempfile::tempdir().unwrap();
-    let command = "cat <<EOF";
+    // GiCo reads neither heredocs nor code that is put together while it runs.
+    let command = pick("cat <<EOF", "iex $text");
     let candidate = preview(dir.path(), command);
     assert_eq!(candidate.report.verdict(), Verdict::Confirm);
     for answer in [None, Some(""), Some("y"), Some("Yes"), Some(command)] {
@@ -35,7 +39,7 @@ fn a_command_that_needs_confirmation_only_accepts_the_word_yes() {
 #[test]
 fn yes_does_not_approve_blocked_or_ordinary_commands() {
     let dir = tempfile::tempdir().unwrap();
-    for command in ["rm -rf /", "echo hi"] {
+    for command in [pick("rm -rf /", "rm -r C:\\"), "echo hi"] {
         let candidate = preview(dir.path(), command);
         assert!(authorize(dir.path(), &candidate, Some("yes")).is_err());
     }

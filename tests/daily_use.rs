@@ -1,3 +1,5 @@
+mod support;
+
 use serde_json::{json, Value};
 use std::{
     path::Path,
@@ -8,9 +10,7 @@ fn cli(home: &Path, cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_gico"))
         .args(args)
         .current_dir(cwd)
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("ZDOTDIR", home)
+        .envs(support::home_settings(home))
         .env("GICO_ENDPOINT", "http://127.0.0.1:1")
         .env_remove("GICO_MODEL")
         .env_remove("GICO_MOCK_COMMAND")
@@ -35,7 +35,7 @@ fn alias_tracks_a_moved_project_and_keeps_authored_corrections() {
     .unwrap();
     std::fs::write(first.join("entry.js"), "").unwrap();
     assert!(cli(home, &first, &["alias", "Solstice"]).status.success());
-    let dir = std::fs::read_dir(home.join("data/gico/projects"))
+    let dir = std::fs::read_dir(home.join(".data/gico/projects"))
         .unwrap()
         .next()
         .unwrap()
@@ -84,14 +84,26 @@ fn path_operands_are_checked_in_a_directory_with_spaces() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("Two Words");
     std::fs::create_dir(&dir).unwrap();
-    for invalid in ["basename $(pwd)", "dirname", "touch"] {
+    let invalid = support::pick(
+        ["basename $(pwd)", "dirname", "touch"],
+        [
+            "gc 'no file'",
+            "cd 'no folder'",
+            "Copy-Item missing.txt b.txt",
+        ],
+    );
+    for invalid in invalid {
         assert_eq!(verify(invalid, &dir, &[]).verdict(), Verdict::Blocked);
     }
-    for valid in [
-        r#"basename "$PWD""#,
-        "basename 'literal file'",
-        "printf '%s' '$(pwd)'",
-    ] {
+    let valid = support::pick(
+        [
+            r#"basename "$PWD""#,
+            "basename 'literal file'",
+            "printf '%s' '$(pwd)'",
+        ],
+        ["Split-Path -Leaf $PWD", "Get-ChildItem", "echo '$(pwd)'"],
+    );
+    for valid in valid {
         assert_ne!(verify(valid, &dir, &[]).verdict(), Verdict::Blocked);
     }
 }
@@ -100,7 +112,7 @@ fn path_operands_are_checked_in_a_directory_with_spaces() {
 fn natural_navigation_distinguishes_source_from_a_build_only_remnant() {
     let tmp = tempfile::tempdir().unwrap();
     // On macOS the temporary folder is reached through a symlink.
-    let home = &tmp.path().canonicalize().unwrap();
+    let home = &support::real(tmp.path());
     let parent = home.join("Development/5-C++");
     let old = parent.join("Atlas Generator");
     let new = parent.join("Atlas Studio");
@@ -134,11 +146,7 @@ fn natural_navigation_distinguishes_source_from_a_build_only_remnant() {
 fn an_explicit_subdirectory_takes_precedence_over_its_project_name() {
     let home = tempfile::tempdir().unwrap();
     // On macOS the temporary folder is reached through a symlink.
-    let source = home
-        .path()
-        .canonicalize()
-        .unwrap()
-        .join("Development/Atlas");
+    let source = support::real(home.path()).join("Development").join("Atlas");
     let destination = source.join("assets");
     std::fs::create_dir_all(&destination).unwrap();
     std::fs::write(source.join("package.json"), "{}").unwrap();

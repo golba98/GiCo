@@ -1,10 +1,11 @@
 //! Evidence-backed launch capabilities for project adapters.
 use crate::context::{
     cargo,
-    fs::{inside, read_text, shell_quote},
+    fs::{inside, read_text},
     RawScan,
 };
 use crate::intent::{self, Intent};
+use crate::write;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,15 +100,10 @@ impl Launch {
         if let Some(shell) = &self.shell {
             return shell.clone();
         }
-        let render = |argv: &[String]| {
-            argv.iter()
-                .map(|a| shell_quote(a))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let run = write::program(&self.argv);
         match &self.build {
-            Some(build) => format!("{} && {}", render(build), render(&self.argv)),
-            None => render(&self.argv),
+            Some(build) => write::steps(&[write::program(build), run]),
+            None => run,
         }
     }
 }

@@ -23,7 +23,7 @@ mod value;
 use super::{Issue, Report, Severity};
 use parser::Parser;
 
-pub(super) use real::{existing_paths, prepare, verify};
+pub(super) use real::{existing_paths, prepare, verify, version};
 pub(super) use request::{facts, literal_words, navigation_target, tokenize};
 
 /// What is at a path.

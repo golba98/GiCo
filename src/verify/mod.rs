@@ -31,12 +31,6 @@ pub enum Dialect {
     PowerShell,
 }
 
-/// False if GiCo has no checker for the shell of this system. Then nothing may
-/// run at all.
-pub fn can_check() -> bool {
-    platform::dialect() == Dialect::Bash
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Severity {
     Error,
@@ -119,6 +113,14 @@ impl Report {
 pub fn prepare() {
     if platform::dialect() == Dialect::PowerShell {
         std::thread::spawn(powershell::prepare);
+    }
+}
+
+/// The version of the shell, if commands depend on it.
+pub(crate) fn shell_version() -> Option<String> {
+    match platform::dialect() {
+        Dialect::Bash => None,
+        Dialect::PowerShell => powershell::version(),
     }
 }
 

@@ -11,6 +11,11 @@ use crate::platform;
 /// The PowerShell that would run the commands also reads them.
 pub static PARSER: LazyLock<Parser> = LazyLock::new(|| Parser::new(platform::shell_path()));
 
+/// Such as `7.6.11` or `5.1.26100.1`.
+pub fn version() -> Option<String> {
+    PARSER.version().ok()
+}
+
 /// Start PowerShell's parser, which takes a moment.
 pub fn prepare() {
     let _ = PARSER.version();

@@ -23,7 +23,13 @@ pub fn os_name() -> String {
 
 /// The command that updates everything the package manager installed.
 pub fn upgrade_packages() -> Option<&'static str> {
-    on_path("winget").then_some("winget upgrade --all")
+    [
+        ("winget", "winget upgrade --all"),
+        ("scoop", "scoop update *"),
+        ("choco", "choco upgrade all"),
+    ]
+    .iter()
+    .find_map(|(manager, command)| on_path(manager).then_some(*command))
 }
 
 /// Resolve `.` and `..` without touching the disk.

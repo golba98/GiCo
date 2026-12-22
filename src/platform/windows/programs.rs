@@ -5,6 +5,7 @@ use std::io;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -149,6 +150,15 @@ pub fn find_program(from: &Path, name: &str) -> Option<PathBuf> {
             .map(|name| dir.join(name))
             .find(|path| is_real_file(path))
     })
+}
+
+/// A program, ready to start in `cwd`. `Command` alone would find neither
+/// `npm.cmd` nor a program in the folder where the command will run.
+pub fn program(name: &str, cwd: &Path) -> Command {
+    if name.contains(['/', '\\']) {
+        return Command::new(super::normalize(&cwd.join(name)));
+    }
+    Command::new(find_program(cwd, name).unwrap_or_else(|| name.into()))
 }
 
 /// The ending decides what is a program, so there is nothing to set.
