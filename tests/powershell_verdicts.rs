@@ -352,6 +352,40 @@ fn normal_commands_can_run_with_enter() {
     );
 }
 
+/// What GiCo writes by itself does not need a typed yes. `requests.rs` shows
+/// which request leads to each of them.
+#[test]
+fn commands_from_gico_itself_can_run_with_enter() {
+    expect(
+        &[Verdict::Valid],
+        &[
+            "cargo test",
+            "cargo build",
+            "cargo build; if ($?) { cargo run }",
+            "cargo run --release",
+            "cargo run -- --port 3000",
+            "Get-ChildItem -Force",
+            "git status",
+            "git log --oneline -5",
+            r"Get-ChildItem -Recurse -File -Include '*.rs' | Where-Object FullName -notmatch '\\(node_modules|\.git)\\' | ForEach-Object FullName",
+            "Get-PSDrive -PSProvider FileSystem",
+            "Get-NetTCPConnection -LocalPort 3000 | Select-Object LocalAddress, LocalPort, State, OwningProcess, @{ n = 'Program'; e = { (Get-Process -Id $_.OwningProcess).ProcessName } }",
+            "Get-Process | Sort-Object CPU -Descending | Select-Object -First 15",
+            "Get-ChildItem -LiteralPath . -Recurse -File -Force | Sort-Object Length -Descending | Select-Object -First 5 Length, FullName | Format-Table -AutoSize -Wrap",
+            "Get-WinEvent -FilterHashtable @{ LogName = 'System', 'Application'; Level = 1, 2 } -MaxEvents 5 | Format-Table TimeCreated, ProviderName, Message -Wrap",
+            "npm test",
+            "npm run build",
+            "python -m pytest",
+            "python app.py",
+            "winget install BurntSushi.ripgrep.MSVC",
+            "winget upgrade --all",
+            "Get-Content -LiteralPath a.txt -Encoding UTF8 -TotalCount 5",
+            "Get-Content -LiteralPath a.txt -Encoding UTF8 | Select-Object -Index 1",
+            "Get-Content -LiteralPath a.txt -Encoding UTF8 | Sort-Object { $_ -as [double] }",
+        ],
+    );
+}
+
 #[test]
 fn the_examples_in_the_readme_are_true() {
     for (verdict, commands) in [
