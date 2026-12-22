@@ -578,7 +578,7 @@ fn interact_request(
                                 OpOutcome::Interrupted("timed out".into()),
                                 "timed out (exit 124)".to_string(),
                             )
-                        } else if outcome.cancelled || outcome.signal == Some(libc::SIGINT) {
+                        } else if outcome.interrupted() {
                             let recorded = if outcome.started {
                                 OpOutcome::Interrupted("cancelled".into())
                             } else {

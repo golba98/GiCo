@@ -24,7 +24,8 @@ use std::sync::Arc;
 pub mod pipeline;
 mod process;
 mod readiness;
-pub use process::{exec_shell, ExecOutcome, InterruptGuard};
+pub use crate::platform::InterruptGuard;
+pub use process::{exec_shell, ExecOutcome};
 
 use serde::{Deserialize, Serialize};
 

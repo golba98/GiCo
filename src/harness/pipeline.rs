@@ -80,10 +80,8 @@ impl ApprovedOperation {
     ) -> io::Result<Dispatch> {
         match self.operation {
             Operation::Argv(argv) => {
-                let mut builder = std::process::Command::new(&argv[0]);
-                builder.args(&argv[1..]);
                 let ready = self.readiness;
-                super::process::exec_process(builder, &self.cwd, cancel, timeout, ready, false)
+                super::process::exec_program(&argv, &self.cwd, cancel, timeout, ready)
                     .map(Dispatch::Shell)
             }
             Operation::Shell(command) => {

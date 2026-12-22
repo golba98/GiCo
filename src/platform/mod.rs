@@ -4,6 +4,9 @@
 //! them through this module and never asks which system it runs on, so all of
 //! that knowledge is in this folder (`tests/platform_boundary.rs` checks it).
 
+use std::path::Path;
+use std::time::Duration;
+
 #[cfg(unix)]
 mod unix;
 
@@ -26,3 +29,35 @@ pub use system::{
 pub use system::{file_id, file_state, link_state, FileId, FileState};
 // Programs
 pub use system::{find_program, is_program, make_program};
+// Running a command
+pub use system::{run, shell, was_interrupted, Group, InterruptGuard};
+// What a running command does
+pub use system::{can_see_windows, group_members, listening_port, process_exists, window};
+
+/// How to run a command.
+pub struct Run<'a> {
+    pub cwd: &'a Path,
+    /// Zero for no limit.
+    pub timeout: Duration,
+    /// Give the command our own stderr, even if GiCo cannot read it then.
+    pub share_stderr: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessState {
+    Running,
+    Suspended,
+    /// Ended, but its parent has not asked how.
+    Ended,
+}
+
+/// What is known about the window of a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Window {
+    /// No such program runs in the group.
+    NoProcess,
+    /// The windows could not be listed.
+    Unknown,
+    Closed,
+    Open,
+}

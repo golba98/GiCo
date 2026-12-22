@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{Checker, Origin, Stdin, Target};
+use crate::platform;
 use crate::verify::lexer::{unknown, Part, Word};
 use crate::verify::programs::{
     find_starts, has, is_device, is_home, is_system_dir, is_system_file, normalize, options,
@@ -326,7 +327,7 @@ impl Checker<'_> {
             } else if text == "-1" {
                 self.block("stops every process you own", None);
             } else if let Ok(pid) = text.parse::<u32>() {
-                if !self.danger_only && (pid == 0 || !Path::new("/proc").join(&text).is_dir()) {
+                if !self.danger_only && (pid == 0 || !platform::process_exists(pid)) {
                     self.block(
                         format!("process does not exist or PID is not a single process: '{text}'"),
                         None,

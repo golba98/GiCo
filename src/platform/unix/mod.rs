@@ -3,6 +3,7 @@
 mod files;
 mod folders;
 mod programs;
+mod run;
 
 pub use files::{
     copy_permissions, create_private, create_private_dir, file_id, file_state, is_private_dir,
@@ -10,3 +11,4 @@ pub use files::{
 };
 pub use folders::{cache_dir, config_dir, data_dir, home, preload_dir};
 pub use programs::{find_program, is_program, make_program};
+pub use run::{run, shell, was_interrupted, Group, InterruptGuard};
