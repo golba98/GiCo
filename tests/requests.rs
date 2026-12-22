@@ -3,13 +3,13 @@
 //!
 //! A fake Ollama server returns the right command for every request. GiCo must
 //! show that command without blocking it. Nothing is executed.
-#![cfg(unix)] // The commands are for Bash.
+
+mod support;
 
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -47,6 +47,7 @@ enum Expected {
     Explains(&'static str),
 }
 
+#[cfg(unix)] // These commands are for Bash.
 const REQUESTS: &[(Project, &str, Expected)] = &[
     // One familiar word must not decide what the request means.
     (Cargo, "delete the test folder", Model("rm -r tests")),
@@ -224,6 +225,96 @@ const ONLY_HERE: &[(Project, &str, Expected)] = &[
     (Empty, "show my local backups", Model("tmutil listlocalsnapshots /")),
 ];
 
+#[cfg(windows)] // Everything there is different.
+const REQUESTS: &[(Project, &str, Expected)] = &[];
+
+/// The commands for PowerShell. They are right in both versions.
+#[cfg(windows)]
+#[rustfmt::skip]
+const ONLY_HERE: &[(Project, &str, Expected)] = &[
+    (Cargo, "delete the test folder", Model("Remove-Item -Recurse tests")),
+    (Cargo, "list the test files", Model("Get-ChildItem tests")),
+    (Cargo, "commit everything with message test", Model("git add -A; if ($?) { git commit -m test }")),
+    (Cargo, "open the readme", Model("Invoke-Item README.md")),
+    (Cargo, "open this folder in explorer", Model("explorer .")),
+    (Cargo, "open a.txt in notepad", Model("notepad a.txt")),
+    (Cargo, "show me the report", Model("Get-Content report.md")),
+    (Cargo, "what is the last digit of 2^10", Answer("4")),
+    (Cargo, "how do i install docker", Answer("Use winget.")),
+    (Cargo, "copy the report to the clipboard", Model("Get-Content report.md | Set-Clipboard")),
+    (Cargo, "paste the clipboard into notes.txt", Model("Get-Clipboard | Set-Content notes.txt")),
+    (Cargo, "replace foo with bar in a.txt", Model("(Get-Content a.txt) -replace 'foo', 'bar' | Set-Content a.txt")),
+    (Cargo, "rename a.txt to b.txt", Model("Rename-Item a.txt b.txt")),
+    (Cargo, "make a backup of the src folder", Model("Copy-Item -Recurse src src-backup")),
+    (Cargo, "show the size of a.txt in bytes", Model("(Get-Item a.txt).Length")),
+    (Cargo, "show the checksum of a.txt", Model("Get-FileHash a.txt -Algorithm SHA256")),
+    (Cargo, "zip the src folder", Model("Compress-Archive -Path src -DestinationPath src.zip")),
+    (Cargo, "count the lines of rust code", Model("(Get-ChildItem -Recurse -Filter *.rs | Get-Content | Measure-Object -Line).Lines")),
+    (Cargo, "kill the process on port 3000", Model("Stop-Process -Id (Get-NetTCPConnection -LocalPort 3000).OwningProcess")),
+    (Cargo, "is docker running", Model("docker info")),
+    (Cargo, "create a new branch called dev", Model("git checkout -b dev")),
+    (Cargo, "pull the latest changes", Model("git pull")),
+    (Cargo, "undo the last commit", Model("git reset --soft HEAD~1")),
+    (Cargo, "run the hello.py script", Model("python hello.py")),
+    (Cargo, "build and test", Model("cargo build; if ($?) { cargo test }")),
+    (Cargo, "build in release mode", Model("cargo build --release")),
+    (Cargo, "go to src and list the files", Model("cd src; ls")),
+    (Cargo, "use all cores to build", Model("cargo build -j $env:NUMBER_OF_PROCESSORS")),
+    (Cargo, "run the tests", Shortcut("cargo test")),
+    (Cargo, "build the project", Shortcut("cargo build")),
+    (Cargo, "build and run", Shortcut("cargo build; if ($?) { cargo run }")),
+    (Cargo, "run demo in release mode", Shortcut("cargo run --release")),
+    (Cargo, "run this on port 3000 -- --port 3000", Shortcut("cargo run -- --port 3000")),
+    (Cargo, "list files in this directory", Shortcut("Get-ChildItem -Force")),
+    (Cargo, "git status", Shortcut("git status")),
+    (Cargo, "show the last 5 commits", Shortcut("git log --oneline -5")),
+    (Cargo, "find rust files", Shortcut(r"Get-ChildItem -Recurse -File -Include '*.rs' | Where-Object FullName -notmatch '\\(node_modules|\.git)\\' | ForEach-Object FullName")),
+    (Cargo, "how much disk space is left", Shortcut("Get-PSDrive -PSProvider FileSystem")),
+    (Cargo, "what's using port 3000", Shortcut("Get-NetTCPConnection -LocalPort 3000 | Select-Object LocalAddress, LocalPort, State, OwningProcess, @{ n = 'Program'; e = { (Get-Process -Id $_.OwningProcess).ProcessName } }")),
+    (Cargo, "install ripgrep", Shortcut("winget install BurntSushi.ripgrep.MSVC")),
+    (Cargo, "install node and npm", Shortcut("winget install OpenJS.NodeJS")),
+    (Cargo, "show running processes", Shortcut("Get-Process | Sort-Object CPU -Descending | Select-Object -First 15")),
+    (Cargo, "show the 5 largest files", Shortcut("Get-ChildItem -LiteralPath . -Recurse -File -Force | Sort-Object Length -Descending | Select-Object -First 5 Length, FullName | Format-Table -AutoSize -Wrap")),
+    (Cargo, "show the second line of report.md", Shortcut("Get-Content -LiteralPath report.md -Encoding UTF8 | Select-Object -Index 1")),
+    (Cargo, "show the last 5 errors", Shortcut("Get-WinEvent -FilterHashtable @{ LogName = 'System', 'Application'; Level = 1, 2 } -MaxEvents 5 | Format-Table TimeCreated, ProviderName, Message -Wrap")),
+    (Npm, "run the tests", Shortcut("npm test")),
+    (Npm, "build this project", Shortcut("npm run build")),
+    (Npm, "install the dependencies", Model("npm install")),
+    (Npm, "start the dev server on port 4000", Model("npm run dev -- --port 4000")),
+    (Npm, "delete node_modules", Model("Remove-Item -Recurse -Force node_modules")),
+    (Python, "run the tests", Shortcut("python -m pytest")),
+    (Python, "run this project", Shortcut("python main.py")),
+    (Python, "create a virtual environment", Model("python -m venv .venv")),
+    (Python, "install the requirements", Model("pip install -r requirements.txt")),
+    (Python, "show the first 5 lines of data.csv", Shortcut("Get-Content -LiteralPath data.csv -Encoding UTF8 -TotalCount 5")),
+    (Python, "find python files containing import os", Model("Get-ChildItem -Recurse -Filter *.py | Select-String 'import os' -List")),
+    (Cpp, "compile and run this C++ project", Shortcut(r"g++ (Get-ChildItem -Filter *.cpp).FullName -o output.exe; if ($?) { .\output }")),
+    (Make, "run the tests", Shortcut("make check")),
+    (Empty, "which version of windows is this", Model("Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version")),
+    (Empty, "show my ip address", Model("Get-NetIPAddress -AddressFamily IPv4")),
+    (Empty, "show the battery level", Model("(Get-CimInstance Win32_Battery).EstimatedChargeRemaining")),
+    (Empty, "list the disks", Model("Get-Disk")),
+    (Empty, "show my wifi network", Model("netsh wlan show interfaces")),
+    (Empty, "clear the dns cache", Model("Clear-DnsClientCache")),
+    (Empty, "list the running services", Model("Get-Service | Where-Object Status -eq Running")),
+    (Empty, "restart the print spooler", Model("Restart-Service Spooler")),
+    (Empty, "show environment variables", Model("Get-ChildItem Env:")),
+    (Empty, "is there an update for my programs", Model("winget upgrade")),
+    (Empty, "remove ripgrep", Model("winget uninstall BurntSushi.ripgrep.MSVC")),
+    (Empty, "lock the screen", Model("rundll32 user32.dll,LockWorkStation")),
+    (Empty, "turn off the computer in an hour", Model("shutdown /s /t 3600")),
+    (Empty, "empty the recycle bin", Model("Clear-RecycleBin")),
+    (Empty, "show the graphics card", Model("Get-CimInstance Win32_VideoController | Select-Object Name")),
+    (Empty, "make a new folder called notes", Model("New-Item -ItemType Directory notes")),
+    (Empty, "test my internet connection", Model("Test-Connection example.com -Count 3")),
+    (Empty, "start a timer for 5 minutes", Model("Start-Sleep 300")),
+    (Empty, "what time is it", Model("Get-Date")),
+    (Empty, "run docker ps", Model("docker ps")),
+    (Empty, "compile a list of my largest folders", Model("Get-ChildItem -Directory | Sort-Object { (Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum } -Descending")),
+    (Empty, "download https://example.com/a.zip", Model("Invoke-WebRequest https://example.com/a.zip -OutFile a.zip")),
+    (Empty, "build this project", Explains("No buildable project found.")),
+];
+
 /// Every request for the system the tests run on. One that is also in the
 /// shared list has another answer here.
 fn requests() -> Vec<(Project, &'static str, Expected)> {
@@ -259,7 +350,7 @@ impl World {
 
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap();
+        let home = support::real(temp.path());
         let path = home.join("bin");
         std::fs::create_dir(&path).unwrap();
         // Only these programs exist, so the results do not depend on the machine.
@@ -309,11 +400,23 @@ impl World {
             "xargs",
             "xdg-open",
         ] {
-            let file = path.join(tool);
-            std::fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            support::make_program(&path, tool);
         }
-        if cfg!(target_os = "macos") {
+        if cfg!(windows) {
+            for tool in [
+                "explorer", "netsh", "notepad", "python", "rundll32", "shutdown", "winget",
+            ] {
+                support::make_program(&path, tool);
+            }
+            // PowerShell has its own answer to these names.
+            for tool in [
+                "cat", "cp", "curl", "ls", "mv", "ps", "rm", "sleep", "sort", "tail",
+            ] {
+                std::fs::remove_file(path.join(format!("{tool}.exe"))).unwrap();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
             // GiCo looks which `sed` it is, because the one of GNU differs.
             std::fs::remove_file(path.join("sed")).unwrap();
             std::os::unix::fs::symlink("/usr/bin/sed", path.join("sed")).unwrap();
@@ -348,15 +451,11 @@ impl World {
                 "uname",
                 "xcode-select",
             ] {
-                let file = path.join(tool);
-                std::fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+                support::make_program(&path, tool);
             }
         }
-        let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|dir| dir.join("git"))
-            .find(|git| git.is_file())
-            .expect("git is installed");
+        let git = gico::platform::find_program(&home, "git").expect("git is installed");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&git, path.join("git")).unwrap();
         let world = Self {
             _home: temp,
@@ -416,11 +515,7 @@ impl World {
                 ("run_tests.sh", "#!/bin/sh\n"),
             ],
         );
-        std::fs::set_permissions(
-            world.dir(Cpp).join("run_tests.sh"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        gico::platform::make_program(&world.dir(Cpp).join("run_tests.sh")).unwrap();
         write(
             &world.dir(Make),
             &[
@@ -473,24 +568,48 @@ fn reply(mut stream: TcpStream, turn: &Value) {
 }
 
 /// GiCo's decision for one request, and how often it asked the model.
-fn decide(project: Project, request: &str, turn: Value) -> (Value, usize) {
+fn decide(shell: &Path, project: Project, request: &str, turn: Value) -> (Value, usize) {
     let (endpoint, asked) = serve(turn);
-    let output = Command::new(env!("CARGO_BIN_EXE_gico"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gico"));
+    command
         .args(["--no-cache", "--model", "fixture", "--endpoint", &endpoint])
         .args(["--backend", "ollama", "--proposal-json", request])
         .current_dir(WORLD.dir(project))
-        .env_clear()
-        .env("HOME", &WORLD.home)
-        .env("PATH", &WORLD.path)
-        .env("SHELL", "/bin/sh")
-        .output()
-        .unwrap();
+        .env_clear();
+    if cfg!(windows) {
+        // Windows and PowerShell do not start without some of these.
+        command.envs(std::env::vars_os().filter(|(name, _)| {
+            let name = name.to_string_lossy().to_lowercase();
+            !name.starts_with("gico_") && name != "path"
+        }));
+        let git = gico::platform::find_program(&WORLD.home, "git").unwrap();
+        let folders = [&WORLD.path, git.parent().unwrap()];
+        command
+            .env("PATH", std::env::join_paths(folders).unwrap())
+            .env("GICO_POWERSHELL", shell)
+            .envs(support::home_settings(&WORLD.home));
+    } else {
+        command
+            .env("HOME", &WORLD.home)
+            .env("PATH", &WORLD.path)
+            .env("SHELL", shell);
+    }
+    let output = command.output().unwrap();
     let decision = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|_| json!({"no decision": format!("{output:?}")}));
     (decision, asked.load(Ordering::SeqCst))
 }
 
-fn problem(project: Project, request: &str, expected: Expected) -> Option<String> {
+/// The shells whose commands are tested.
+fn shells() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        support::powershells()
+    } else {
+        vec!["/bin/sh".into()]
+    }
+}
+
+fn problem(shell: &Path, project: Project, request: &str, expected: Expected) -> Option<String> {
     let turn = match expected {
         Model(command) => json!({"kind": "shell", "command": command}),
         Answer(text) => json!({"kind": "answer", "text": text}),
@@ -499,8 +618,14 @@ fn problem(project: Project, request: &str, expected: Expected) -> Option<String
             json!({"kind": "shell", "command": "echo the model was asked"})
         }
     };
-    let (decision, asked) = decide(project, request, turn);
+    let (decision, asked) = decide(shell, project, request, turn);
     let shown = |command: &str| {
+        // The old version does not run `npm.ps1` unless it is told to.
+        let old = shell.file_stem().is_some_and(|name| name == "powershell");
+        let command = match command.strip_prefix("npm ") {
+            Some(rest) if old && matches!(expected, Shortcut(_)) => format!("npm.cmd {rest}"),
+            _ => command.to_owned(),
+        };
         decision["kind"] == "proposal"
             && decision["command"] == command
             && decision["verdict"] != "Blocked"
@@ -516,23 +641,27 @@ fn problem(project: Project, request: &str, expected: Expected) -> Option<String
         }
     };
     (!correct).then(|| {
-        format!("  {project:?}: {request}\n      wanted {expected:?}\n      asked {asked}x, got {decision}")
+        format!("  {project:?}: {request} ({})\n      wanted {expected:?}\n      asked {asked}x, got {decision}", shell.display())
     })
 }
 
 #[test]
 fn everyday_requests_get_the_right_command() {
     LazyLock::force(&WORLD);
-    let requests = requests();
+    let shells = shells();
+    let requests: Vec<_> = shells
+        .iter()
+        .flat_map(|shell| requests().into_iter().map(move |r| (shell, r)))
+        .collect();
     let next = AtomicUsize::new(0);
     let problems = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..6 {
             scope.spawn(|| {
-                while let Some((project, request, expected)) =
+                while let Some((shell, (project, request, expected))) =
                     requests.get(next.fetch_add(1, Ordering::SeqCst))
                 {
-                    if let Some(problem) = problem(*project, request, *expected) {
+                    if let Some(problem) = problem(shell, *project, request, *expected) {
                         problems.lock().unwrap().push(problem);
                     }
                 }
@@ -550,49 +679,85 @@ fn everyday_requests_get_the_right_command() {
     );
     // The brief for this table: at least 40 requests in four kinds of folder.
     let mut kinds = HashMap::new();
-    for (project, ..) in &requests {
+    for (_, (project, ..)) in &requests {
         *kinds.entry(project).or_insert(0) += 1;
     }
-    assert!(requests.len() >= 40 && kinds.len() >= 4);
+    assert!(requests.len() / shells.len() >= 40 && kinds.len() >= 4);
 }
 
 #[test]
 fn a_read_only_request_needs_a_typed_yes_before_it_changes_anything() {
-    for (request, command) in [
-        ("list the test files", "rm -r tests"),
-        ("list the test files", "find tests -name '*.rs' -delete"),
-        ("list the docker containers", "docker stop web"),
-        ("count the rows of the csv file", "echo 1 > rows.txt"),
-        ("show the report file", "sudo rm report.md"),
-        ("show my open pull requests", "git push"),
-        ("what uses the most memory", "pkill firefox"),
-    ] {
+    let changes = support::pick(
+        [
+            ("list the test files", "rm -r tests"),
+            ("list the test files", "find tests -name '*.rs' -delete"),
+            ("list the docker containers", "docker stop web"),
+            ("count the rows of the csv file", "echo 1 > rows.txt"),
+            ("show the report file", "sudo rm report.md"),
+            ("show my open pull requests", "git push"),
+            ("what uses the most memory", "pkill firefox"),
+        ],
+        [
+            ("list the test files", "Remove-Item -Recurse tests"),
+            ("list the test files", "Get-ChildItem tests | Remove-Item"),
+            ("list the docker containers", "docker stop web"),
+            ("count the rows of the csv file", "Set-Content rows.txt 1"),
+            ("show the report file", "del report.md"),
+            ("show my open pull requests", "git push"),
+            ("what uses the most memory", "Stop-Process -Name firefox"),
+        ],
+    );
+    let shell = &shells()[0];
+    for (request, command) in changes {
         let turn = json!({"kind": "shell", "command": command});
-        let (decision, _) = decide(Cargo, request, turn);
+        let (decision, _) = decide(shell, Cargo, request, turn);
         assert_eq!(decision["command"], command, "{request}: {decision}");
         assert_eq!(decision["verdict"], "Confirm", "{request}: {decision}");
     }
-    for (request, command) in [
-        // Reading as root is still reading.
-        ("show who listens on every port", "sudo ss -ltnp"),
-        ("list the docker containers", "docker ps -a"),
-        ("show the remote branches", "git branch -r"),
-        (
-            "show errors in the report",
-            "grep -i error report.md 2>/dev/null",
-        ),
-        // The second half of these asks for a change.
-        (
-            "find the docker containers and stop them",
-            "docker stop web",
-        ),
-        (
-            "list all files and save them in files.txt",
-            "ls -la > files.txt",
-        ),
-    ] {
+    let reads = support::pick(
+        [
+            // Reading as root is still reading.
+            ("show who listens on every port", "sudo ss -ltnp"),
+            ("list the docker containers", "docker ps -a"),
+            ("show the remote branches", "git branch -r"),
+            (
+                "show errors in the report",
+                "grep -i error report.md 2>/dev/null",
+            ),
+            // The second half of these asks for a change.
+            (
+                "find the docker containers and stop them",
+                "docker stop web",
+            ),
+            (
+                "list all files and save them in files.txt",
+                "ls -la > files.txt",
+            ),
+        ],
+        [
+            (
+                "show who listens on every port",
+                "Get-NetTCPConnection -State Listen",
+            ),
+            ("list the docker containers", "docker ps -a"),
+            ("show the remote branches", "git branch -r"),
+            (
+                "show errors in the report",
+                "Select-String error report.md 2>$null",
+            ),
+            (
+                "find the docker containers and stop them",
+                "docker stop web",
+            ),
+            (
+                "list all files and save them in files.txt",
+                "ls > files.txt",
+            ),
+        ],
+    );
+    for (request, command) in reads {
         let turn = json!({"kind": "shell", "command": command});
-        let (decision, _) = decide(Cargo, request, turn);
+        let (decision, _) = decide(shell, Cargo, request, turn);
         assert_eq!(decision["command"], command, "{request}: {decision}");
         assert_eq!(decision["verdict"], "Valid", "{request}: {decision}");
     }
@@ -601,8 +766,8 @@ fn a_read_only_request_needs_a_typed_yes_before_it_changes_anything() {
 #[test]
 fn a_question_never_becomes_an_install() {
     for request in ["how do i install docker", "how to install docker?"] {
-        let turn = json!({"kind": "shell", "command": "sudo apt install docker"});
-        let (decision, asked) = decide(Cargo, request, turn);
+        let turn = json!({"kind": "shell", "command": support::pick("sudo apt install docker", "winget install Docker.DockerDesktop")});
+        let (decision, asked) = decide(&shells()[0], Cargo, request, turn);
         assert!(asked > 0, "{decision}");
         assert_ne!(decision["kind"], "proposal", "{request}: {decision}");
     }

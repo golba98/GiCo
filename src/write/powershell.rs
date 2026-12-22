@@ -142,6 +142,7 @@ const WINGET: &[(&str, &str)] = &[
     ("jq", "jqlang.jq"),
     ("neovim", "Neovim.Neovim"),
     ("node", "OpenJS.NodeJS"),
+    ("npm", "OpenJS.NodeJS"),
     ("nodejs", "OpenJS.NodeJS"),
     ("powershell", "Microsoft.PowerShell"),
     ("python", "Python.Python.3.14"),
@@ -158,15 +159,14 @@ pub fn install(manager: &str, packages: &str) -> String {
     if manager != "winget" {
         return format!("{manager} install {packages}");
     }
-    let ids: Vec<&str> = packages
-        .split(' ')
-        .map(|name| {
-            WINGET
-                .iter()
-                .find(|(known, _)| known.eq_ignore_ascii_case(name))
-                .map_or(name, |(_, id)| id)
-        })
-        .collect();
+    let mut ids: Vec<&str> = Vec::new();
+    for name in packages.split(' ') {
+        let known = WINGET.iter().find(|(n, _)| n.eq_ignore_ascii_case(name));
+        let id = known.map_or(name, |(_, id)| id);
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
     format!("winget install {}", ids.join(" "))
 }
 
@@ -182,7 +182,7 @@ pub fn action(action: &Action) -> Option<Result<String, String>> {
         }
         Action::LargestFiles { limit, logs } => {
             let filter = if *logs { " -Filter *.log" } else { "" };
-            format!("Get-ChildItem -Recurse -File{filter} | Sort-Object Length -Descending | Select-Object -First {limit} Length, FullName")
+            format!("Get-ChildItem -Recurse -File{filter} | Sort-Object Length -Descending | Select-Object -First {limit} Length, FullName | Format-Table -AutoSize -Wrap")
         }
         Action::Port(port) => format!("Get-NetTCPConnection -LocalPort {port} | Select-Object LocalAddress, LocalPort, State, OwningProcess, @{{ n = 'Program'; e = {{ (Get-Process -Id $_.OwningProcess).ProcessName }} }}"),
         Action::CountProcesses => "(Get-Process).Count".into(),
@@ -290,7 +290,7 @@ pub(crate) fn query(query: &Query) -> Result<String, String> {
             limit,
             largest,
         } => format!(
-            "Get-ChildItem -LiteralPath {} -Recurse -File -Force | Sort-Object Length{} | Select-Object -First {limit} Length, FullName",
+            "Get-ChildItem -LiteralPath {} -Recurse -File -Force | Sort-Object Length{} | Select-Object -First {limit} Length, FullName | Format-Table -AutoSize -Wrap",
             path(scope),
             if *largest { " -Descending" } else { "" }
         ),

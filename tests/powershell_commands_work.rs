@@ -108,7 +108,11 @@ const REQUESTS: &[(&str, &str)] = &[
 
 fn project() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path().join("my work");
+    // A long path must not be cut off in a table.
+    let dir = temp
+        .path()
+        .join("a folder with quite a long name, as they often are")
+        .join("my work");
     for (name, contents) in FILES {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -159,7 +163,11 @@ fn check(cases: &[(&str, String, &str)]) {
                     // Empty: whatever it is, it must be something or nothing.
                     (Ok(_), Some("")) => true,
                     (Ok(out), Some(exact)) => out == exact,
-                    (Ok(out), None) => out.contains(wanted),
+                    // A long line continues on the next one.
+                    (Ok(out), None) => {
+                        let joined = |text: &str| text.split_whitespace().collect::<String>();
+                        joined(out).contains(&joined(wanted))
+                    }
                 };
                 if !good {
                     problems.lock().unwrap().push(format!(
