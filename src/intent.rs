@@ -355,50 +355,32 @@ pub fn search_pattern(request: &str) -> Option<String> {
     None
 }
 
-/// Extract a port number from a request ("port 3000" -> 3000).
+/// The port a request names ("port 3000" -> 3000).
 pub fn port_number(request: &str) -> Option<u16> {
-    let r = request.to_lowercase();
-    let bytes = r.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if r[i..].starts_with("port") {
-            let mut j = i + 4;
-            while j < bytes.len() && (bytes[j].is_ascii_whitespace() || bytes[j] == b':') {
-                j += 1;
-            }
-            let start = j;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > start {
-                if let Ok(p) = r[start..j].parse::<u16>() {
-                    return Some(p);
-                }
-            }
-        }
-        i += 1;
-    }
-    None
+    let lower = request.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.iter().enumerate().find_map(|(i, word)| {
+        let number = match word.strip_prefix("port")? {
+            "" => words.get(i + 1)?,
+            attached => attached,
+        };
+        number.parse().ok()
+    })
 }
 
 /// Extract a package name from an install request.
 pub fn package_name(request: &str) -> Option<String> {
-    let r = request.trim();
-    let low = r.to_lowercase();
-    for marker in ["install ", "install this ", "how do i install ", "package "] {
-        if let Some(pos) = low.find(marker) {
-            let rest = &r[pos + marker.len()..];
-            let name: String = rest
-                .trim()
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || matches!(*c, '-' | '_' | '.' | '+' | ':'))
-                .collect();
-            if !name.is_empty() {
-                return Some(name);
-            }
-        }
-    }
-    None
+    let mut words = request.split_whitespace();
+    words.find(|word| matches!(word.to_lowercase().as_str(), "install" | "package"))?;
+    let name: String = words
+        .next()?
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || matches!(*c, '-' | '_' | '.' | '+' | ':'))
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// True when the request explicitly asks for a graphical/desktop application.
