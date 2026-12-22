@@ -15,6 +15,7 @@ use gico::context::{ContextEngine, EngineConfig, RawScan};
 use gico::harness::pipeline::{self, Candidate, Dispatch, Preparation};
 use gico::harness::{Harness, InterruptGuard, OpKind, OpOutcome};
 use gico::llm::{Backend, LlmClient};
+use gico::shell::Shell;
 use gico::verify::{self, Report, Verdict};
 use gico::{interact, ui};
 
@@ -141,16 +142,24 @@ enum Cmd {
     /// Save these settings after verifying the model is installed.
     Setup {
         /// Enable approved directory changes and quiet interactive preload.
-        #[arg(long, conflicts_with = "remove_zsh")]
+        #[arg(long, conflicts_with_all = ["remove_zsh", "remove_bash"])]
         zsh: bool,
-        /// Remove GiCo's managed startup entry.
+        /// Remove GiCo's managed Zsh startup entry.
         #[arg(long)]
         remove_zsh: bool,
+        /// The same as --zsh, for Bash.
+        #[arg(long, conflicts_with_all = ["remove_zsh", "remove_bash"])]
+        bash: bool,
+        /// Remove GiCo's managed Bash startup entry.
+        #[arg(long)]
+        remove_bash: bool,
     },
     /// Warm the configured model using the provider's native idle timer.
     Preload,
     /// Print the opt-in zsh integration snippet (eval "$(gico init-zsh)").
     InitZsh,
+    /// Print the opt-in bash integration snippet (eval "$(gico init-bash)").
+    InitBash,
     #[command(hide = true)]
     NavigationComplete,
 }
@@ -188,6 +197,55 @@ gico() {
 }
 "#;
 
+/// The same for Bash. After Ctrl+Z, Bash goes on with the function at once, so
+/// the folder for the hand-off is removed then and not after `fg`.
+const BASH_HOOK_SNIPPET: &str = r#"# GiCo shell integration (opt-in). Add to ~/.bashrc:
+#   eval "$(gico init-bash)"
+if [[ $- == *i* && -t 0 && -t 1 ]]; then
+  if [[ "${GICO_TERMINAL:-}" != "$(command tty)" ]]; then
+    GICO_TERMINAL=$(command tty)
+    export GICO_TERMINAL
+    export GICO_SESSION="$$-$RANDOM-$RANDOM"
+    (command gico preload </dev/null >/dev/null 2>&1 &)
+  fi
+fi
+gico() {
+  local handoff target code
+  handoff=$(command mktemp -d -- "${TMPDIR:-/tmp}/gico-bash.XXXXXXXX") || return
+  GICO_PREVIOUS_DIR="${OLDPWD:-}" command gico --cd-hook-dir "$handoff" "$@"
+  code=$?
+  if [[ $code -eq 0 && -f "$handoff/target" ]]; then
+    if IFS= read -r -d '' target < "$handoff/target"; then
+      builtin cd -- "$target"
+      code=$?
+      [[ $code -eq 0 ]] && command gico navigation-complete >/dev/null 2>&1
+    else
+      code=2
+    fi
+  fi
+  command rm -f -- "$handoff/target"
+  command rmdir -- "$handoff"
+  return "$code"
+}
+"#;
+
+/// The line that loads the model early. A cloud model has nothing to load.
+fn hook_snippet(shell: Shell) -> String {
+    let snippet = match shell {
+        Shell::Zsh => ZSH_HOOK_SNIPPET,
+        Shell::Bash => BASH_HOOK_SNIPPET,
+    };
+    let cloud = gico::config::path()
+        .ok()
+        .and_then(|p| Config::load(&p).ok())
+        .is_some_and(|c| Backend::parse(&c.backend) == Some(Backend::OpenAiResponses));
+    snippet
+        .lines()
+        .filter(|line| !(cloud && line.contains("gico preload")))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 fn parse_command_line() -> Result<Cli, clap::Error> {
     let command = Cli::command();
     let arguments = args::arrange(&command, std::env::args_os().collect())?;
@@ -203,36 +261,31 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     // Allow shell startup and version discovery even if the config needs repair.
-    if matches!(cli.command, Some(Cmd::InitZsh)) {
-        let cloud = gico::config::path()
-            .ok()
-            .and_then(|p| Config::load(&p).ok())
-            .is_some_and(|c| Backend::parse(&c.backend) == Some(Backend::OpenAiResponses));
-        if cloud {
-            print!(
-                "{}",
-                ZSH_HOOK_SNIPPET
-                    .replace("  command gico preload </dev/null >/dev/null 2>&1 &!\n", "")
-            );
-        } else {
-            print!("{ZSH_HOOK_SNIPPET}");
+    match cli.command {
+        Some(Cmd::InitZsh) => {
+            print!("{}", hook_snippet(Shell::Zsh));
+            return ExitCode::SUCCESS;
         }
-        return ExitCode::SUCCESS;
-    }
-    if matches!(
-        cli.command,
+        Some(Cmd::InitBash) => {
+            print!("{}", hook_snippet(Shell::Bash));
+            return ExitCode::SUCCESS;
+        }
         Some(Cmd::Setup {
-            remove_zsh: true,
+            remove_zsh,
+            remove_bash,
             ..
-        })
-    ) {
-        return match gico::shell::configure(false) {
-            Ok(p) => {
-                println!("Updated {}", p.display());
-                ExitCode::SUCCESS
+        }) if remove_zsh || remove_bash => {
+            for (shell, wanted) in [(Shell::Zsh, remove_zsh), (Shell::Bash, remove_bash)] {
+                if wanted {
+                    match gico::shell::configure(shell, false) {
+                        Ok(path) => println!("Updated {}", path.display()),
+                        Err(error) => return io_error("shell configuration", error),
+                    }
+                }
             }
-            Err(e) => io_error("Zsh configuration", e),
-        };
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
     }
     if let Some(Cmd::Auth { ref action }) = cli.command {
         return match match action {
@@ -328,9 +381,8 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Some(Cmd::InitZsh) => {
-            print!("{}", ZSH_HOOK_SNIPPET);
-            ExitCode::SUCCESS
+        Some(Cmd::InitZsh | Cmd::InitBash) => {
+            unreachable!("handled before config")
         }
         Some(Cmd::Alias { name }) => {
             let result = std::env::current_dir()
@@ -422,9 +474,13 @@ fn main() -> ExitCode {
                 }
             }
             if setup {
-                if matches!(cli.command, Some(Cmd::Setup { zsh: true, .. })) {
-                    if let Err(e) = gico::shell::configure(true) {
-                        return io_error("Zsh configuration", e);
+                let hooks = match cli.command {
+                    Some(Cmd::Setup { zsh, bash, .. }) => [(Shell::Zsh, zsh), (Shell::Bash, bash)],
+                    _ => unreachable!("only setup gets here"),
+                };
+                for (shell, _) in hooks.into_iter().filter(|(_, wanted)| *wanted) {
+                    if let Err(e) = gico::shell::configure(shell, true) {
+                        return io_error("shell configuration", e);
                     }
                 }
                 if let Err(e) = cfg.save(&path) {
@@ -955,12 +1011,18 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
         && gico::verify::navigation_target(&candidate.command, workdir).is_some()
         && candidate.report.verdict() != Verdict::Blocked
     {
-        println!("{}", ui::render_info_at_width(
-            &candidate.command,
-            "Copy this command into your shell, or enable the opt-in Zsh hook with gico init-zsh.",
-            width,
-            &style,
-        ));
+        println!(
+            "{}",
+            ui::render_info_at_width(
+                &candidate.command,
+                &format!(
+                    "Copy this command into your shell, or let GiCo do it with gico setup --{}.",
+                    Shell::current().name()
+                ),
+                width,
+                &style,
+            )
+        );
         return 0;
     }
     if !interactive {
@@ -1115,8 +1177,9 @@ fn interact_request(
                 drop(raw_guard);
                 if approved.is_navigation() && generator.cli.cd_hook_dir.is_none() {
                     println!(
-                        "Copy {} into your shell, or enable gico init-zsh.",
-                        candidate.command
+                        "Copy {} into your shell, or let GiCo do it with gico setup --{}.",
+                        candidate.command,
+                        Shell::current().name()
                     );
                     return 0;
                 }

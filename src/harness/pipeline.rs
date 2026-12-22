@@ -104,7 +104,7 @@ impl ApprovedOperation {
                 let dir = handoff_dir.ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::Unsupported,
-                        "navigation requires the Zsh hook",
+                        "changing the directory requires the shell hook",
                     )
                 })?;
                 write_navigation(dir, &target)?;

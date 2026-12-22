@@ -343,6 +343,76 @@ fn subcommands_still_work_with_options_in_any_place() {
     }
 }
 
+#[test]
+fn setup_adds_and_removes_the_bash_hook() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = ollama(&["first:1b"]);
+    let file = home.path().join(".bashrc");
+    let before = "export THEME=custom\n";
+    std::fs::write(&file, before).unwrap();
+    for _ in 0..2 {
+        let output = gico(
+            home.path(),
+            &[
+                "--endpoint",
+                &endpoint,
+                "--model",
+                "first:1b",
+                "setup",
+                "--bash",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert!(after.starts_with(before), "{after}");
+        assert_eq!(after.matches("gico init-bash").count(), 1, "{after}");
+        assert!(!home.path().join(".zshrc").exists());
+    }
+    let output = gico(home.path(), &["setup", "--remove-bash"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn the_bash_hook_changes_the_directory_of_the_calling_shell() {
+    let home = tempfile::tempdir().unwrap();
+    let start = home.path().join("start");
+    let target = home.path().join("Development/9-Rust 'work';$data");
+    std::fs::create_dir(&start).unwrap();
+    std::fs::create_dir_all(target.join("project")).unwrap();
+    std::fs::write(target.join("project/Cargo.toml"), "[workspace]").unwrap();
+    let mut cmd = CommandBuilder::new("bash");
+    cmd.args([
+        "--norc",
+        "-c",
+        r#"set -u
+eval "$(command gico init-bash)"
+gico --no-cache "change to my Rust development directory"
+rc=$?
+printf 'shell-status=%s cwd=%s\n' "$rc" "$PWD"
+gico verify 'cat missing.txt' >/dev/null
+printf 'verify-status=%s\n' "$?""#,
+    ]);
+    for (name, value) in environment(home.path()) {
+        cmd.env(name, value);
+    }
+    let bin = Path::new(env!("CARGO_BIN_EXE_gico")).parent().unwrap();
+    let path = std::env::var("PATH").unwrap();
+    cmd.env("PATH", format!("{}:{path}", bin.display()));
+    cmd.env("TMPDIR", &start);
+    cmd.cwd(&start);
+    let mut session = spawn_pty(cmd);
+    let output = session.read_until("↵ run", LONG);
+    assert!(output.contains("9-Rust"), "{output}");
+    session.send("\r");
+    let expected = format!("shell-status=0 cwd={}", target.display());
+    let output = session.read_until("verify-status=1", LONG);
+    assert!(output.contains(&expected), "{output}");
+    assert!(output.contains("verify-status=1"), "{output}");
+    assert_eq!(session.wait(), Some(0));
+    assert_eq!(std::fs::read_dir(start).unwrap().count(), 0);
+}
+
 /// The README starts with `gico --backend llamacpp models`, before any model
 /// name is known.
 #[test]
