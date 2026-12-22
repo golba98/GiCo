@@ -405,7 +405,7 @@ fn open_pty() -> io::Result<(OwnedFd, OwnedFd)> {
 struct ErrorOutput {
     /// None once it has ended, or if the command has the real terminal.
     source: Option<File>,
-    bytes: HeadTailBuffer<4096>,
+    bytes: HeadTailBuffer<KEPT>,
     /// Rows, columns and pixels last given to the command's pseudo-terminal.
     size: Option<[u16; 4]>,
 }
@@ -466,9 +466,17 @@ impl ErrorOutput {
     }
 
     fn preview(&self) -> String {
-        crate::ui::strip_ansi(&String::from_utf8_lossy(
-            &self.bytes.to_bytes_with_omission_marker(),
-        ))
+        let mut bytes = self.bytes.to_bytes_with_omission_marker();
+        let omitted = self.bytes.omitted_bytes();
+        if omitted > 0 {
+            // Half a line can hold half a secret, which nobody would recognise.
+            let (head, tail) = (&bytes[..KEPT / 2], &bytes[bytes.len() - KEPT / 2..]);
+            let end = head.iter().rposition(|b| *b == b'\n').unwrap_or(0);
+            let start = tail.iter().position(|b| *b == b'\n').unwrap_or(tail.len());
+            let marker = format!("\n[... about {omitted} bytes left out ...]");
+            bytes = [&head[..end], marker.as_bytes(), &tail[start..]].concat();
+        }
+        crate::ui::strip_ansi(&String::from_utf8_lossy(&bytes))
     }
 }
 
@@ -500,6 +508,8 @@ fn show(mut bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// How much of stderr is kept, half from the start and half from the end.
+const KEPT: usize = 4096;
 /// How long to wait for output before looking at the command itself again.
 const PAUSE: Duration = Duration::from_millis(20);
 /// The same while GiCo passes keys on, short enough not to be noticed.

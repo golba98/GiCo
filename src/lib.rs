@@ -19,6 +19,7 @@ pub mod launch;
 pub mod lifecycle;
 pub mod llm;
 pub mod plan;
+pub mod redact;
 pub mod runtime;
 pub mod shell;
 pub mod ui;

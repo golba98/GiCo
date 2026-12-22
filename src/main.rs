@@ -1118,17 +1118,8 @@ fn interact_request(
                     };
                     let mut corrected = None;
                     if runtime_failures <= 2 {
-                        let safe_feedback = failure
-                            .lines()
-                            .filter(|line| {
-                                !["secret", "bearer ", "password", "api_key", "sk-proj-"]
-                                    .iter()
-                                    .any(|word| line.to_ascii_lowercase().contains(word))
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
                         let prepared = pipeline::prepare(harness, &raw, request, |_, h| {
-                            generator.generate(&raw, request, Some((&previous, &safe_feedback)), h)
+                            generator.generate(&raw, request, Some((&previous, failure)), h)
                         });
                         match prepared {
                             Preparation::Candidate(new)
