@@ -136,9 +136,11 @@ set, which is your own computer unless you change it.
 cannot answer by itself. Each time it prints `sent to OpenAI (MODEL)`.
 
 - Your request, and what you type to refine it.
-- Facts about the directory: the path, file names, the kind of project, its build and
-  run commands, and which tools are installed.
-- For a question about a file, a short excerpt of that file.
+- Facts about the directory: its path, file names, the kind of project, and its build
+  and run commands.
+- **Parts of files.** If you ask about a file, or if the model asks for one of your
+  project's source files, documents or manifests, GiCo sends its first 16 lines.
+  The model can also ask for more file names and whether a program is installed.
 - After a command fails, the last part of its error output. **GiCo asks first, every
   time.**
 
