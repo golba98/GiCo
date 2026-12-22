@@ -20,6 +20,8 @@ const FORBIDDEN: &[&str] = &[
     "libc::",
     "windows_sys",
     "/proc",
+    // `platform::canonicalize` gives a path without `\\?\` on Windows.
+    ".canonicalize()",
 ];
 
 fn sources(dir: &Path, found: &mut Vec<PathBuf>) {

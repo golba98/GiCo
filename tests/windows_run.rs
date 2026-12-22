@@ -192,12 +192,16 @@ fn enter_runs_a_command_and_its_code_comes_back() {
 #[test]
 fn nothing_blocked_runs_and_a_risky_command_needs_the_word_yes() {
     let dir = tempfile::tempdir().unwrap();
-    let mut session = spawn_pty(gico(dir.path(), r"rm -r C:\Windows"));
+    // Blocked for the missing file, and harmless if it ever did run.
+    let command = "New-Item ran.txt; Get-Content missing.txt";
+    let mut session = spawn_pty(gico(dir.path(), command));
     let shown = expect(&session, "c cancel");
     assert!(shown.contains("blocked:"), "{shown:?}");
     session.send("\ryes\r");
+    std::thread::sleep(Duration::from_millis(500));
     session.send("c");
     session.wait();
+    assert!(!dir.path().join("ran.txt").exists());
     let mut session = spawn_pty(gico(dir.path(), "iex 'New-Item ran.txt'; $x.Do()"));
     expect(&session, "y type yes to run");
     session.send("\r");
@@ -205,6 +209,27 @@ fn nothing_blocked_runs_and_a_risky_command_needs_the_word_yes() {
     assert!(!dir.path().join("ran.txt").exists());
     session.send("c");
     session.wait();
+}
+
+/// What the user types instead of the suggestion is checked like it.
+#[test]
+fn an_edited_command_is_checked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = spawn_pty(gico(dir.path(), "Write-Output"));
+    expect(&session, "c cancel");
+    session.send("e");
+    expect(&session, "Edit ›");
+    session.send(" 'edited é'; $x.Do()\r");
+    expect(&session, "y type yes to run");
+    session.send("e");
+    expect(&session, "Edit ›");
+    session.send(&"\x7f".repeat("; $x.Do()".len()));
+    session.send("\r");
+    expect(&session, "run");
+    expect(&session, "c cancel");
+    session.send("\r");
+    expect(&session, "edited é\r\n");
+    assert_eq!(session.wait(), Some(0));
 }
 
 /// Ctrl+C stops the command, but neither GiCo nor the PowerShell it was called
