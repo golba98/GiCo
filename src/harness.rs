@@ -245,7 +245,10 @@ impl Tool {
                         (name.len() <= 120
                             && !name.chars().any(char::is_control)
                             && (kind.is_file() || kind.is_dir())
-                            && !crate::context::fs::is_sensitive(&name, kind.is_dir()))
+                            && !crate::context::fs::is_sensitive_path(
+                                &abs.join(&name),
+                                kind.is_dir(),
+                            ))
                         .then_some(name)
                     })
                     .collect();
@@ -323,9 +326,8 @@ fn resolve(cwd: &Path, path: &str) -> Option<PathBuf> {
         match component {
             Component::CurDir => {}
             Component::Normal(name)
-                if name
-                    .to_str()
-                    .is_some_and(|name| !crate::context::fs::is_sensitive(name, true)) =>
+                if name.to_str().is_some()
+                    && !crate::context::fs::is_sensitive_path(&resolved.join(name), true) =>
             {
                 resolved.push(name);
                 if std::fs::symlink_metadata(&resolved).is_ok_and(|file| file.is_symlink()) {
