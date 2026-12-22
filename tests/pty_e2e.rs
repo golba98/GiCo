@@ -844,13 +844,19 @@ fn pty_resizing_the_window_reaches_the_command() {
     let dir = fixture_dir();
     std::fs::write(
         dir.path().join("size.py"),
-        "import os, signal, time\n\
-         size = lambda: 'size %dx%d %dx%d' % (*os.get_terminal_size(1), *os.get_terminal_size(2))\n\
-         signal.signal(signal.SIGWINCH, lambda *_: print(size(), flush=True))\n\
-         print(size(), flush=True)\n\
-         end = time.time() + 10\n\
-         while size() != 'size 72x31 72x31' and time.time() < end: time.sleep(0.02)\n\
-         time.sleep(0.3)\n",
+        r#"import os, signal, time
+signals = 0
+def resized(*_):
+    global signals
+    signals += 1
+signal.signal(signal.SIGWINCH, resized)
+size = lambda: "size %dx%d %dx%d" % (*os.get_terminal_size(1), *os.get_terminal_size(2))
+print(size(), flush=True)
+end = time.time() + 10
+while (size() != "size 72x31 72x31" or not signals) and time.time() < end:
+    time.sleep(0.02)
+print(size(), "signalled" if signals else "not signalled", flush=True)
+"#,
     )
     .unwrap();
     let mut session = approve(dir.path(), &[], "python3 size.py");
@@ -865,8 +871,11 @@ fn pty_resizing_the_window_reaches_the_command() {
             pixel_height: 0,
         })
         .unwrap();
-    let resized = session.read_until("size 72x31 72x31", Duration::from_secs(5));
-    assert!(resized.contains("size 72x31 72x31"), "{resized:?}");
+    let resized = session.read_until(" signalled", Duration::from_secs(5));
+    assert!(
+        resized.contains("size 72x31 72x31 signalled"),
+        "{resized:?}"
+    );
     assert_eq!(session.wait(), Some(0));
 }
 
@@ -1242,4 +1251,22 @@ fn pty_a_pager_through_sudo_shares_the_real_terminal() {
         assert!(output.contains(expected), "{command}: {output:?}");
         assert_eq!(session.wait(), Some(0), "{command}");
     }
+}
+
+#[test]
+fn pty_a_command_that_cannot_start_leaves_gico_in_charge() {
+    let dir = fixture_dir();
+    let mut cmd = CommandBuilder::new(gico_bin());
+    cmd.args(["--no-cache", "do the thing"]);
+    cmd.env("GICO_MOCK_COMMAND", "echo hello");
+    cmd.env("NO_COLOR", "1");
+    cmd.env("SHELL", "/nonexistent/shell");
+    cmd.cwd(dir.path());
+    let mut session = spawn_pty(cmd);
+    session.read_until("c cancel", Duration::from_secs(5));
+    session.send("\r");
+    let output = session.read_until("c cancel", Duration::from_secs(5));
+    assert!(output.contains("c cancel"), "{output:?}");
+    session.send("c");
+    assert_eq!(session.wait(), Some(2));
 }
