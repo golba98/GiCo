@@ -110,18 +110,41 @@ fn the_time_limit_ends_everything() {
         assert!(outcome.timed_out && outcome.killed, "{outcome:?}");
         assert_eq!(outcome.shell_code(), 124);
         assert!(began.elapsed() < Duration::from_secs(8));
-        // This one takes no notice, and neither does the program it started.
-        let command = "[Console]::TreatControlCAsInput = $true
-$other = Start-Process ping -ArgumentList '-n', '60', '127.0.0.1' -PassThru -NoNewWindow
-Set-Content id.txt $other.Id
-Start-Sleep 60";
-        let began = Instant::now();
-        // A slow machine needs some of this time to start PowerShell.
-        let outcome = run(dir, command, 10);
-        assert!(outcome.timed_out, "{outcome:?}");
-        assert!(began.elapsed() < Duration::from_secs(20));
-        assert!(!process_exists(started(dir)));
     });
+}
+
+/// Neither this command nor the program it started takes any notice of Ctrl+C.
+#[test]
+fn a_command_that_does_not_stop_is_ended_with_everything_it_started() {
+    in_console(
+        "a_command_that_does_not_stop_is_ended_with_everything_it_started",
+        |dir| {
+            let command = "[Console]::TreatControlCAsInput = $true
+$other = Start-Process ping -ArgumentList '-n', '99', '127.0.0.1' -PassThru -NoNewWindow
+Set-Content id.new $other.Id
+Rename-Item id.new id.txt
+Start-Sleep 99";
+            let cancel = CancelToken::new();
+            let _guard = InterruptGuard::install().unwrap();
+            let (outcome, stopped) = std::thread::scope(|scope| {
+                // Stop it as soon as both are running, however long that takes.
+                let stopper = scope.spawn(|| {
+                    let began = Instant::now();
+                    while !dir.join("id.txt").exists() && began.elapsed() < Duration::from_secs(90)
+                    {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    cancel.cancel();
+                    Instant::now()
+                });
+                let outcome = exec_shell(command, dir, &cancel, Duration::ZERO).unwrap();
+                (outcome, stopper.join().unwrap())
+            });
+            assert!(outcome.cancelled && outcome.killed, "{outcome:?}");
+            assert!(stopped.elapsed() < Duration::from_secs(10));
+            assert!(!process_exists(started(dir)));
+        },
+    );
 }
 
 /// The process that a command wrote down.
