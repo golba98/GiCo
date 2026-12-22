@@ -98,6 +98,7 @@ pub(crate) fn run_request(
     cli: &Cli,
     client: LlmClient,
 ) -> ExitCode {
+    gico::platform::prepare_input();
     let _interrupts = match InterruptGuard::install() {
         Ok(guard) => guard,
         Err(error) => return io_error("install cancellation handler", error),

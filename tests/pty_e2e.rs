@@ -1090,6 +1090,33 @@ fn pty_a_pager_gets_its_keys_and_leaves_a_normal_terminal() {
     session.wait();
 }
 
+/// The same, with GiCo's input opened as `/dev/tty`. macOS cannot wait for that
+/// file in the usual way.
+#[test]
+fn pty_a_pager_gets_its_keys_when_the_input_is_dev_tty() {
+    let dir = fixture_dir();
+    write_pager(dir.path());
+    let long = Duration::from_secs(5);
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args(["-c", "exec \"$0\" --no-cache do the thing </dev/tty"]);
+    cmd.arg(gico_bin());
+    cmd.env("GICO_MOCK_COMMAND", "python3 pager.py");
+    cmd.env("NO_COLOR", "1");
+    cmd.env("SHELL", "/bin/sh");
+    cmd.cwd(dir.path());
+    let mut session = spawn_pty(cmd);
+    let preview = session.read_until("c cancel", long);
+    assert!(preview.contains("↵ run"), "{preview:?}");
+    session.send("\r");
+    for (keys, answer) in [("", "PAGER_READY"), ("G", "key=47."), ("q", "key=71.")] {
+        std::thread::sleep(Duration::from_millis(200));
+        session.send(keys);
+        let output = session.read_until(answer, long);
+        assert!(output.contains(answer), "wanted {answer:?}, got {output:?}");
+    }
+    assert_eq!(session.wait(), Some(0));
+}
+
 /// The rest of a command gets time to clean up after its shell has ended.
 #[test]
 fn pty_programs_left_after_a_timeout_can_clean_up() {
