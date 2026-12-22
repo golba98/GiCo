@@ -97,6 +97,12 @@ fn exec(
     cancel: &CancelToken,
     readiness: Option<Readiness>,
 ) -> io::Result<ExecOutcome> {
+    // Approval refuses this already. Nothing may run that was never checked.
+    if !crate::verify::can_check() {
+        return Err(io::Error::other(
+            "GiCo cannot check commands for this shell, so it does not run them",
+        ));
+    }
     let mut observer = readiness.and_then(Observer::new);
     let mut outcome = platform::run(command, options, cancel, &mut |group| {
         if let Some(observer) = observer.as_mut() {

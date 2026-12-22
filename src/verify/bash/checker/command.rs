@@ -4,9 +4,9 @@ use crate::context::env;
 use crate::platform;
 
 use super::{Checker, Origin, Stdin};
-use crate::verify::lexer::{unknown, Part, Word};
-use crate::verify::parser::Simple;
-use crate::verify::programs::{
+use crate::verify::bash::lexer::{unknown, Part, Word};
+use crate::verify::bash::parser::Simple;
+use crate::verify::bash::programs::{
     base_name, code_source, downloads, is_download, normalize, unwrap, Code, INTERPRETERS, SHELLS,
 };
 use crate::verify::Severity;

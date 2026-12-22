@@ -1,8 +1,7 @@
 //! Post-generation command verification.
 //!
-//! A tokenizer that remembers quoting feeds a small recursive shell parser. The
-//! checker then walks the commands from left to right, following `cd` and the
-//! files earlier steps create. Every command gets a verdict:
+//! Each kind of shell has its own checker, and a command only ever reaches the
+//! one for the shell that would run it. Every command gets a verdict:
 //!
 //! - [`Verdict::Valid`]   — no issues; Enter may execute it.
 //! - [`Verdict::Warning`] — worth a note; Enter may execute it.
@@ -11,24 +10,29 @@
 //!
 //! Verification never executes anything.
 
-mod checker;
-mod lexer;
-mod parser;
-mod programs;
-mod request;
+mod bash;
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::context::fs::FileEntry;
+use crate::intent::Intent;
+use crate::platform;
 
-use checker::{Checker, Stdin};
+/// The kind of shell that will run a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Dialect {
+    /// Bash, Zsh and other POSIX shells.
+    Bash,
+    PowerShell,
+}
 
-pub(crate) use lexer::literal_words;
-pub use lexer::{navigation_target, tokenize};
-pub use request::intent_issues;
-pub(crate) use request::{intent_issues_at, pages_through_sudo};
+/// False if GiCo has no checker for the shell of this system. Then nothing may
+/// run at all.
+pub fn can_check() -> bool {
+    platform::dialect() == Dialect::Bash
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Severity {
@@ -108,33 +112,79 @@ impl Report {
     }
 }
 
+/// Verify `command` against the real filesystem rooted at `cwd`.
+pub fn verify(command: &str, cwd: &Path, known: &[FileEntry]) -> Report {
+    match platform::dialect() {
+        Dialect::Bash => bash::verify(command, cwd, known),
+        Dialect::PowerShell => Report {
+            command: command.to_owned(),
+            issues: vec![Issue {
+                severity: Severity::Error,
+                message: "GiCo cannot check PowerShell commands yet, so it does not run them"
+                    .into(),
+                suggestion: None,
+            }],
+        },
+    }
+}
+
 /// Paths that existed when a candidate was displayed. Recheck these at approval
 /// even if the current scan no longer contains any paths with the same suffix.
 pub(crate) fn existing_paths(command: &str, cwd: &Path) -> Vec<(PathBuf, PathBuf)> {
-    let mut checker = Checker::new(cwd, &[]);
-    checker.script(command, Stdin::Terminal);
-    checker.seen
+    match platform::dialect() {
+        Dialect::Bash => bash::existing_paths(command, cwd),
+        Dialect::PowerShell => Vec::new(),
+    }
 }
 
-/// Verify `command` against the real filesystem rooted at `cwd`.
-pub fn verify(command: &str, cwd: &Path, known: &[FileEntry]) -> Report {
-    let mut checker = Checker::new(cwd, known);
-    if command.trim().is_empty() {
-        checker.block("no command to verify", None);
-    } else if command
-        .chars()
-        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-    {
-        // Escape codes could make the preview show something else.
-        checker.block("cannot verify: it contains control characters", None);
-    } else {
-        checker.script(command, Stdin::Terminal);
-        if checker.steps > checker.max_steps {
-            checker.unparsed(command, "it has too many steps");
-        }
+/// The words of one plain command, or None if the shell would change them.
+pub(crate) fn literal_words(command: &str) -> Option<Vec<String>> {
+    match platform::dialect() {
+        Dialect::Bash => bash::literal_words(command),
+        Dialect::PowerShell => None,
     }
-    Report {
-        command: command.to_owned(),
-        issues: checker.issues,
+}
+
+/// Where a command that only changes the directory goes.
+pub fn navigation_target(command: &str, cwd: &Path) -> Option<PathBuf> {
+    match platform::dialect() {
+        Dialect::Bash => bash::navigation_target(command, cwd),
+        Dialect::PowerShell => None,
+    }
+}
+
+/// The words and operators of a command, without quotes.
+pub fn tokenize(command: &str) -> Vec<String> {
+    match platform::dialect() {
+        Dialect::Bash => bash::tokenize(command),
+        Dialect::PowerShell => Vec::new(),
+    }
+}
+
+/// Signs that a command does not do what was asked.
+pub fn intent_issues(request: &str, command: &str) -> Vec<Issue> {
+    match platform::dialect() {
+        Dialect::Bash => bash::intent_issues(request, command),
+        Dialect::PowerShell => Vec::new(),
+    }
+}
+
+pub(crate) fn intent_issues_at(
+    intent: Intent,
+    request: &str,
+    command: &str,
+    cwd: &Path,
+) -> Vec<Issue> {
+    match platform::dialect() {
+        Dialect::Bash => bash::intent_issues_at(intent, request, command, cwd),
+        Dialect::PowerShell => Vec::new(),
+    }
+}
+
+/// True if the command shows something page by page through `sudo`.
+pub(crate) fn pages_through_sudo(command: &str) -> bool {
+    match platform::dialect() {
+        Dialect::Bash => bash::pages_through_sudo(command),
+        Dialect::PowerShell => false,
     }
 }

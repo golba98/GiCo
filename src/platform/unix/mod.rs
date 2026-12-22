@@ -6,6 +6,13 @@ mod paths;
 mod programs;
 mod run;
 
+use crate::verify::Dialect;
+
+/// The language of the user's shell.
+pub fn dialect() -> Dialect {
+    Dialect::Bash
+}
+
 pub use files::{
     copy_permissions, create_private, create_private_dir, file_id, file_state, is_private_dir,
     link_state, open_private, open_to_read, path_bytes, replace, FileId, FileState,

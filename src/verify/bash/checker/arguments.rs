@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use super::{Checker, Origin, Stdin};
-use crate::verify::lexer::{is_env_assignment, unknown, Word};
-use crate::verify::programs::{
+use crate::verify::bash::lexer::{is_env_assignment, unknown, Word};
+use crate::verify::bash::programs::{
     code_source, find_starts, has, home, is_remote, normalize, options, url_name, usage, Code,
     Operands,
 };

@@ -342,6 +342,7 @@ pub fn authorize(
         return Err("cancelled".into());
     }
     let policy = match candidate.report.verdict() {
+        _ if !verify::can_check() => ApprovalPolicy::Never,
         Verdict::Blocked => ApprovalPolicy::Never,
         Verdict::Confirm => ApprovalPolicy::TypeYes,
         Verdict::Valid | Verdict::Warning => ApprovalPolicy::Ask,

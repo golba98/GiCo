@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use super::{Checker, Created, Origin};
-use crate::verify::lexer::Word;
-use crate::verify::programs::{is_device, normalize};
+use crate::verify::bash::lexer::Word;
+use crate::verify::bash::programs::{is_device, normalize};
 use crate::verify::Severity;
 
 impl Checker<'_> {

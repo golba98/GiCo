@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use super::{Checker, Origin, Stdin, Target};
 use crate::platform;
-use crate::verify::lexer::{unknown, Part, Word};
-use crate::verify::programs::{
+use crate::verify::bash::lexer::{unknown, Part, Word};
+use crate::verify::bash::programs::{
     find_starts, has, is_device, is_home, is_system_dir, is_system_file, normalize, options,
     CONFIRM_WORDS, FIND_FILTERS, REBUILDABLE,
 };
