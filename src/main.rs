@@ -96,8 +96,8 @@ struct Cli {
     #[arg(long)]
     config: Option<PathBuf>,
 
-    /// Kill the executed command's process group after this many seconds
-    /// (0 = no timeout). Default 3600.
+    /// Stop an approved command after this many seconds. By default there is
+    /// no limit.
     #[arg(long)]
     exec_timeout: Option<u64>,
 
@@ -1002,8 +1002,9 @@ fn interact_request(
                     );
                     return 0;
                 }
+                // Zero means no limit.
                 let timeout =
-                    std::time::Duration::from_secs(generator.cli.exec_timeout.unwrap_or(3600));
+                    std::time::Duration::from_secs(generator.cli.exec_timeout.unwrap_or(0));
                 let started = std::time::Instant::now();
                 let outcome =
                     approved.dispatch(generator.cli.cd_hook_dir.as_deref(), &cancel, timeout);
