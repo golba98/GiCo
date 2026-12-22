@@ -51,15 +51,8 @@ impl Default for Config {
     }
 }
 
-pub fn home() -> io::Result<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| io::Error::other("HOME must be an absolute path"))
-}
-
 pub fn path() -> io::Result<PathBuf> {
-    Ok(home()?.join(".config/gico/config.toml"))
+    Ok(crate::platform::config_dir()?.join("config.toml"))
 }
 
 pub fn private_write(path: &Path, data: &[u8]) -> io::Result<()> {

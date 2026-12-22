@@ -37,7 +37,9 @@ impl Shell {
 
     fn startup_file(self) -> io::Result<PathBuf> {
         let zdotdir = std::env::var_os("ZDOTDIR").filter(|_| self == Self::Zsh);
-        let folder = zdotdir.map(PathBuf::from).unwrap_or(crate::config::home()?);
+        let folder = zdotdir
+            .map(PathBuf::from)
+            .unwrap_or(crate::platform::home()?);
         Ok(folder.join(format!(".{}rc", self.name())))
     }
 }

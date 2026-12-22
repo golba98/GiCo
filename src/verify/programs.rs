@@ -480,9 +480,7 @@ pub(super) fn normalize(path: &Path) -> PathBuf {
 }
 
 pub(super) fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute())
+    crate::platform::home().ok()
 }
 
 /// A folder the system needs, or one that holds every home folder.

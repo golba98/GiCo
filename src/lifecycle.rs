@@ -37,9 +37,7 @@ pub fn warm(cfg: &Config) -> Result<(), String> {
 }
 
 fn lockfile(endpoint: &str, model: &str, context: u32, role: &str) -> Result<File, String> {
-    let dir = crate::config::home()
-        .map_err(|e| e.to_string())?
-        .join(".cache/gico/lifecycle");
+    let dir = crate::platform::preload_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut key = DefaultHasher::new();
     (endpoint, model, context).hash(&mut key);

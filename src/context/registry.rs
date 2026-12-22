@@ -1,6 +1,6 @@
 //! Private project maps. File identity distinguishes worktrees and survives a rename on the same filesystem.
 use super::{cmake, fs, RawScan};
-use crate::{config, intent};
+use crate::{config, intent, platform};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -27,13 +27,6 @@ const MANIFESTS: &[&str] = &[
     "Makefile",
     ".git",
 ];
-fn data() -> io::Result<PathBuf> {
-    Ok(std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or(config::home()?.join(".local/share"))
-        .join("gico"))
-}
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -143,7 +136,7 @@ pub fn observe(raw: &RawScan) -> io::Result<()> {
     if !manifest(root) {
         return Ok(());
     }
-    let dir = data()?;
+    let dir = platform::data_dir()?;
     let _lock = lock(&dir)?;
     let id = identity(root)?;
     let index = dir.join("locations.json");
@@ -239,18 +232,21 @@ pub fn evidence(raw: &RawScan) -> Value {
     }
     let prefs = (|| -> io::Result<Preferences> {
         read(
-            &data()?
+            &platform::data_dir()?
                 .join("projects")
                 .join(identity(root)?)
                 .join("preferences.json"),
         )
     })();
-    let stored = data().ok().zip(identity(root).ok()).and_then(|(d, id)| {
-        checked_record(
-            &d.join("projects").join(id).join("context.json"),
-            &signature(raw),
-        )
-    });
+    let stored = platform::data_dir()
+        .ok()
+        .zip(identity(root).ok())
+        .and_then(|(d, id)| {
+            checked_record(
+                &d.join("projects").join(id).join("context.json"),
+                &signature(raw),
+            )
+        });
     let facts = stored
         .map(|mut record| record["facts"].take())
         .unwrap_or_else(|| facts(raw));
@@ -268,7 +264,7 @@ pub fn alias(root: &Path, alias: &str) -> io::Result<()> {
     {
         return Err(io::Error::other("supply an alias in a project root"));
     }
-    let dir = data()?;
+    let dir = platform::data_dir()?;
     let _lock = lock(&dir)?;
     let path = dir
         .join("projects")
@@ -297,7 +293,7 @@ fn session_path() -> Option<PathBuf> {
         return None;
     }
     Some(
-        data()
+        platform::data_dir()
             .ok()?
             .join("sessions")
             .join(format!("{}.json", name.replace('/', "-"))),
@@ -340,7 +336,7 @@ fn contains_name(request: &str, name: &str) -> bool {
 
 /// A bounded shared inventory for both project tasks and directory navigation.
 fn workspace_places(cwd: &Path) -> (Vec<PathBuf>, bool) {
-    let home = config::home().ok();
+    let home = platform::home().ok();
     let mut roots = Vec::new();
     if let Some(home) = &home {
         roots.push((home.join("Development"), 0));
@@ -469,7 +465,7 @@ fn readme_purpose(root: &Path) -> Option<String> {
 }
 
 fn location_facts(path: &Path) -> LocationFacts {
-    let Some(base) = data()
+    let Some(base) = platform::data_dir()
         .ok()
         .zip(identity(path).ok())
         .map(|(dir, id)| dir.join("projects").join(id))
@@ -783,7 +779,7 @@ pub fn previous_directory(request: &str) -> bool {
 }
 
 pub fn resolve_directory(request: &str, cwd: &Path) -> Result<PathBuf, String> {
-    let home = config::home().map_err(|_| "home directory is unavailable")?;
+    let home = platform::home().map_err(|_| "home directory is unavailable")?;
     let actual = |path: PathBuf| {
         path.canonicalize()
             .ok()
@@ -812,35 +808,7 @@ pub fn resolve_directory(request: &str, cwd: &Path) -> Result<PathBuf, String> {
             label,
             "downloads" | "documents" | "desktop" | "pictures" | "music" | "videos"
         ) {
-            let key = if label == "downloads" {
-                "DOWNLOAD".into()
-            } else {
-                label.to_uppercase()
-            };
-            let cfg = std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".config"));
-            if let Ok(contents) = fs::read_text(&cfg.join("user-dirs.dirs"), 16384) {
-                if let Some(value) = contents
-                    .lines()
-                    .find_map(|l| l.strip_prefix(&format!("XDG_{key}_DIR=")))
-                {
-                    if let Some(value) =
-                        shlex::split(value).and_then(|mut v| (v.len() == 1).then(|| v.remove(0)))
-                    {
-                        let configured = value
-                            .strip_prefix("$HOME/")
-                            .map(|p| home.join(p))
-                            .unwrap_or_else(|| PathBuf::from(value));
-                        if configured.is_absolute() {
-                            return actual(configured);
-                        }
-                    }
-                }
-            }
-            let mut fallback = label.to_owned();
-            fallback[..1].make_ascii_uppercase();
-            return actual(home.join(fallback));
+            return actual(platform::user_folder(&home, label));
         }
         if let Some(relative) = path.strip_prefix("~/") {
             return actual(home.join(relative));
@@ -876,7 +844,7 @@ fn rank_locations(
     projects_only: bool,
 ) -> Result<PathBuf, String> {
     let (mut places, incomplete) = workspace_places(cwd);
-    if let Ok(dir) = data() {
+    if let Ok(dir) = platform::data_dir() {
         places.extend(
             read::<Locations>(&dir.join("locations.json"))
                 .unwrap_or_default()

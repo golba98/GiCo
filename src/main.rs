@@ -137,9 +137,7 @@ fn main() -> ExitCode {
         cache_dir: if cli.no_cache {
             None
         } else {
-            cli.cache_dir
-                .clone()
-                .or(Some(gico::context::default_cache_dir()))
+            cli.cache_dir.clone().or(Some(gico::platform::cache_dir()))
         },
         ..Default::default()
     };

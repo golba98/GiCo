@@ -20,11 +20,7 @@ pub struct Totals {
 }
 
 fn path() -> io::Result<PathBuf> {
-    Ok(std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|v| v.is_absolute())
-        .unwrap_or(config::home()?.join(".local/share"))
-        .join("gico/openai-usage.json"))
+    Ok(crate::platform::data_dir()?.join("openai-usage.json"))
 }
 pub fn read() -> io::Result<Totals> {
     match fs::read(path()?) {
