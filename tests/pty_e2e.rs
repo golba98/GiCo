@@ -787,6 +787,89 @@ fn server_reports_a_listener_while_the_approved_child_is_alive() {
 
 // --- running commands: a real terminal, job control and stopping -------------
 
+fn approve(dir: &Path, options: &[&str], command: &str) -> PtySession {
+    let mut cmd = CommandBuilder::new(gico_bin());
+    cmd.arg("--no-cache");
+    cmd.args(options);
+    cmd.arg("do the thing");
+    cmd.env("GICO_MOCK_COMMAND", command);
+    cmd.env("NO_COLOR", "1");
+    cmd.env("SHELL", "/bin/sh");
+    cmd.cwd(dir);
+    let mut session = spawn_pty(cmd);
+    let preview = session.read_until("c cancel", Duration::from_secs(5));
+    if preview.contains("y type yes to run") {
+        session.send("y");
+        session.read_until("type yes to run ›", Duration::from_secs(5));
+        session.send("yes\r");
+    } else {
+        assert!(preview.contains("↵ run"), "{preview:?}");
+        session.send("\r");
+    }
+    session
+}
+
+#[test]
+fn pty_approved_commands_get_a_real_terminal() {
+    let dir = fixture_dir();
+    let mut session = approve(
+        dir.path(),
+        &[],
+        "test -t 0 && test -t 1 && test -t 2 && stty size <&1 && stty size <&2 && echo ALL_TERMINALS",
+    );
+    let output = session.read_until("ALL_TERMINALS", Duration::from_secs(5));
+    assert_eq!(output.matches("24 100").count(), 2, "{output:?}");
+    assert_eq!(session.wait(), Some(0));
+}
+
+#[test]
+fn pty_error_output_is_shown_unchanged_and_kept_for_the_next_step() {
+    let dir = fixture_dir();
+    let mut session = approve(
+        dir.path(),
+        &[],
+        "printf 'one\\ntwo\\n' >&2; printf '\\033[31mred\\033[0m\\n' >&2; exit 7",
+    );
+    let output = session.read_until("previous run failed", Duration::from_secs(5));
+    assert!(
+        output.contains("one\r\ntwo\r\n\x1b[31mred\x1b[0m\r\n"),
+        "{output:?}"
+    );
+    session.send("c");
+    assert_eq!(session.wait(), Some(7));
+}
+
+#[test]
+fn pty_resizing_the_window_reaches_the_command() {
+    let dir = fixture_dir();
+    std::fs::write(
+        dir.path().join("size.py"),
+        "import os, signal, time\n\
+         size = lambda: 'size %dx%d %dx%d' % (*os.get_terminal_size(1), *os.get_terminal_size(2))\n\
+         signal.signal(signal.SIGWINCH, lambda *_: print(size(), flush=True))\n\
+         print(size(), flush=True)\n\
+         end = time.time() + 10\n\
+         while size() != 'size 72x31 72x31' and time.time() < end: time.sleep(0.02)\n\
+         time.sleep(0.3)\n",
+    )
+    .unwrap();
+    let mut session = approve(dir.path(), &[], "python3 size.py");
+    let first = session.read_until("size 100x24 100x24", Duration::from_secs(5));
+    assert!(first.contains("size 100x24 100x24"), "{first:?}");
+    session
+        .master
+        .resize(PtySize {
+            rows: 31,
+            cols: 72,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    let resized = session.read_until("size 72x31 72x31", Duration::from_secs(5));
+    assert!(resized.contains("size 72x31 72x31"), "{resized:?}");
+    assert_eq!(session.wait(), Some(0));
+}
+
 #[test]
 fn approved_commands_have_no_time_limit_by_default() {
     let help = std::process::Command::new(gico_bin())
