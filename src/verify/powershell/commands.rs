@@ -1171,14 +1171,22 @@ impl Checker<'_> {
 
     /// Can this be a program that a build in the same command makes?
     fn builds(&self, path: &str) -> bool {
-        let folder = format!(r"{}\", self.world.cwd.trim_end_matches('\\')).to_lowercase();
-        let real = self.world.disk.real(path);
-        let real = real.as_deref().unwrap_or(path).to_lowercase();
-        let name = real.rsplit('\\').next().unwrap_or_default();
+        let below = |dir: &str, path: &str| {
+            let dir = format!(r"{}\", dir.trim_end_matches('\\')).to_lowercase();
+            path.starts_with(&dir)
+        };
+        // Either can be written with short names.
+        let real = |path: &str| {
+            let real = self.world.disk.real(path);
+            real.as_deref().unwrap_or(path).to_lowercase()
+        };
+        let cwd = &self.world.cwd;
+        let target = real(path);
+        let name = target.rsplit('\\').next().unwrap_or_default();
         self.state.built
             && !self.state.loose
-            && real.starts_with(&folder)
-            && path.to_lowercase().starts_with(&folder)
+            && below(&real(cwd), &target)
+            && below(cwd, &path.to_lowercase())
             && (name.ends_with(".exe") || !name.contains('.'))
     }
 
