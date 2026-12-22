@@ -362,7 +362,7 @@ pub fn interpret(
     for _ in 0..3 {
         let limit = harness.inference_budget();
         if limit.is_zero() {
-            return Err("overall inference deadline exceeded".into());
+            return Err(client.too_slow().to_string());
         }
         if !harness.next_round(OpKind::Generate, "structured inference") {
             return Err("discovery call limit reached".into());
