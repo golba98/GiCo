@@ -435,47 +435,6 @@ pub(crate) async fn response_body(
     Ok(bytes)
 }
 
-/// Extract a single shell command from raw model output: prefer the first
-/// fenced code block, strip a leading prompt character, drop chatter.
-pub fn extract_command(raw: &str) -> String {
-    let text = raw.trim();
-    if let Some(start) = text.find("```") {
-        let after = &text[start + 3..];
-        // Skip an optional language tag on the opening fence line (```sh).
-        let after = match after.find('\n') {
-            Some(nl)
-                if !after[..nl].trim().is_empty()
-                    && after[..nl]
-                        .trim()
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || matches!(c, '+' | '#' | '-')) =>
-            {
-                &after[nl + 1..]
-            }
-            _ => after,
-        };
-        if let Some(end) = after.find("```") {
-            let cmd = after[..end].trim();
-            if !cmd.is_empty() {
-                return first_line(cmd);
-            }
-        }
-    }
-    first_line(text)
-}
-
-fn first_line(s: &str) -> String {
-    let line = s
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    let line = line.strip_prefix('$').map(str::trim_start).unwrap_or(line);
-    // Strip inline code markers some small models wrap around the command.
-    let stripped = line.trim_matches('`');
-    stripped.to_string()
-}
-
 fn short(s: &str, n: usize) -> String {
     let t: String = s.chars().take(n).collect();
     if s.len() > n {

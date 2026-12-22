@@ -7,7 +7,6 @@
 //! [`llm`] talks to local inference servers (Ollama, llama.cpp) in a
 //! model-agnostic way.
 
-pub mod approve;
 pub mod config;
 pub mod constraints;
 pub mod context;

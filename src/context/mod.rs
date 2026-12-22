@@ -7,7 +7,6 @@ pub mod env;
 pub mod fs;
 pub mod git;
 pub mod project;
-pub mod prompt;
 pub mod relevance;
 
 use std::path::{Path, PathBuf};
@@ -181,13 +180,6 @@ impl ContextEngine {
         };
         raw.project = project::detect(&raw);
         Ok(raw)
-    }
-}
-
-impl ContextEngine {
-    /// Render the compact prompt for a collected context.
-    pub fn render_prompt(&self, ctx: &Context) -> String {
-        prompt::render(ctx)
     }
 }
 

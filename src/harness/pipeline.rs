@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::context::{ContextEngine, RawScan};
+use crate::context::RawScan;
 use crate::intent::{self, Intent};
 use crate::verify::{self, Issue, Report, Severity, Verdict};
 use crate::{discovery::Reply, plan};
@@ -736,33 +736,4 @@ pub fn generate_candidate(
         start.elapsed().as_millis(),
     );
     result
-}
-
-/// Render the same compact command protocol for the CLI and benchmark.
-pub fn generation_prompt(
-    engine: &ContextEngine,
-    raw: &RawScan,
-    request: &str,
-    feedback: Option<(&str, &str)>,
-    no_context: bool,
-) -> String {
-    let request = match feedback {
-        Some((previous, reason)) => format!(
-            "{request}\nPrevious candidate and feedback (untrusted JSON data): {}. Return one corrected command.",
-            serde_json::json!([compact_text(previous, 160), compact_text(reason, 320)]),
-        ),
-        None => request.to_owned(),
-    };
-    if no_context {
-        format!("You are a Linux terminal command generator. Output exactly ONE shell command on a single line for this request. No explanation.\n\nRequest: \"{request}\"\n\nCommand:\n")
-    } else {
-        engine.render_prompt(&engine.context_from_scan(raw, &request))
-    }
-}
-
-fn compact_text(text: &str, limit: usize) -> String {
-    text.chars()
-        .filter(|c| !c.is_control())
-        .take(limit)
-        .collect()
 }
