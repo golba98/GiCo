@@ -140,26 +140,28 @@ fn plain_run_prefers_cli_target() {
 #[test]
 fn navigate_dir_tests_serial() {
     // These mutate $HOME, so they must run in one test (no parallel env races).
-    let fake_home = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    // On macOS the temporary folder is reached through a symlink.
+    let fake_home = temp.path().canonicalize().unwrap();
     write(
-        fake_home.path(),
+        &fake_home,
         "Development/9-Rust/SomeCrate/Cargo.toml",
         "[package]\nname=\"x\"\n",
     );
     write(
-        fake_home.path(),
+        &fake_home,
         "Development/1-JavaScript/web/package.json",
         "{}",
     );
-    write(fake_home.path(), "readme.txt", "nothing relevant\n");
+    write(&fake_home, "readme.txt", "nothing relevant\n");
     let old_home = std::env::var_os("HOME");
     // SAFETY: single test mutating HOME; restored before assertions end.
-    unsafe { std::env::set_var("HOME", fake_home.path()) };
+    unsafe { std::env::set_var("HOME", &fake_home) };
 
     // 1. resolve from filesystem evidence
     let req = "change to my Rust development directory";
     assert_eq!(intent::classify_str(req), Intent::NavigateDir);
-    let raw = engine().scan(fake_home.path()).unwrap();
+    let raw = engine().scan(&fake_home).unwrap();
     let p = plan::plan(&raw, req).expect("plan");
     assert!(p.command.starts_with("cd "), "got: {}", p.command);
     assert!(
@@ -171,7 +173,7 @@ fn navigate_dir_tests_serial() {
     let issues = verify::intent_issues(req, &p.command);
     assert!(issues.is_empty(), "issues: {issues:?}");
 
-    let target = fake_home.path().join("Development/5-C++/4-IT Pixel Forger");
+    let target = fake_home.join("Development/5-C++/4-IT Pixel Forger");
     let sibling = target.with_file_name("4-IT Pixel Generator");
     std::fs::create_dir_all(&sibling).unwrap();
     let req = "change the directory to where 4-IT pixel forger is";
@@ -180,14 +182,12 @@ fn navigate_dir_tests_serial() {
     std::fs::create_dir(&target).unwrap();
     let expected = format!("cd '{}'", target.display());
     assert_eq!(plan::plan(&raw, req).unwrap().command, expected);
-    std::fs::create_dir(fake_home.path().join("4-IT PIXEL FORGER")).unwrap();
+    std::fs::create_dir(fake_home.join("4-IT PIXEL FORGER")).unwrap();
     assert!(plan::plan(&raw, req).unwrap().command.is_empty());
 
-    write(fake_home.path(), "prism-llama.cpp/CMakeLists.txt", "");
+    write(&fake_home, "prism-llama.cpp/CMakeLists.txt", "");
     write(&target, "CMakeLists.txt", "");
-    let other = fake_home
-        .path()
-        .join("Development/3-Python/4-IT Pixel Generator");
+    let other = fake_home.join("Development/3-Python/4-IT Pixel Generator");
     std::fs::create_dir_all(&other).unwrap();
     for request in ["go to It pixel gen cpp", "go to it puixel gen cpp"] {
         let planned = plan::plan(&raw, request).unwrap();
@@ -201,9 +201,7 @@ fn navigate_dir_tests_serial() {
         .unwrap()
         .command
         .is_empty());
-    let unrelated = fake_home
-        .path()
-        .join("Development/1-JavaScript/Lunar Dashboard");
+    let unrelated = fake_home.join("Development/1-JavaScript/Lunar Dashboard");
     std::fs::create_dir(&unrelated).unwrap();
     assert_eq!(
         plan::plan(&raw, "go to luanr dash javascript")
@@ -213,7 +211,7 @@ fn navigate_dir_tests_serial() {
     );
 
     // 2. unresolvable request explains instead of inventing a path
-    let raw = engine().scan(fake_home.path()).unwrap();
+    let raw = engine().scan(&fake_home).unwrap();
     let p = plan::plan(&raw, "go to my quantum-zebra workshop").expect("plan");
     assert!(p.command.is_empty(), "must not invent a cd: {}", p.command);
     assert!(p.note.as_deref().unwrap_or("").contains("could not find"));
@@ -221,7 +219,7 @@ fn navigate_dir_tests_serial() {
     // 3. cd to a missing path is blocked by intent-aware verification
     let issues = verify::intent_issues("change to my Rust directory", "cd /definitely/not/here");
     assert!(!issues.is_empty());
-    let mut rep = verify::verify("cd /definitely/not/here", fake_home.path(), &raw.entries);
+    let mut rep = verify::verify("cd /definitely/not/here", &fake_home, &raw.entries);
     rep.issues.extend(issues);
     assert_eq!(rep.verdict(), Verdict::Blocked);
 
@@ -315,12 +313,14 @@ fn return_home_uses_process_home_without_model_or_project_lookup() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{request}: {output:?}");
-        let preview = String::from_utf8(output.stdout).unwrap();
+        // A long path is shown on several lines.
+        let preview: String = String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .collect();
         let resolved = home.canonicalize().unwrap();
-        assert!(
-            preview.contains(&format!("cd '{}'", resolved.display())),
-            "{request}: {preview}"
-        );
+        let expected = format!("cd'{}'", resolved.display()).replace(' ', "");
+        assert!(preview.contains(&expected), "{request}: {preview}");
         let trace = String::from_utf8(output.stderr).unwrap();
         assert!(trace.contains("op plan: deterministic"), "{trace}");
         assert!(!trace.contains("op generate:"), "{trace}");

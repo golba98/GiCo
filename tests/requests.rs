@@ -359,7 +359,7 @@ fn decide(project: Project, request: &str, turn: Value) -> (Value, usize) {
         .output()
         .unwrap();
     let decision = serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|_| json!({"no decision": String::from_utf8_lossy(&output.stderr)}));
+        .unwrap_or_else(|_| json!({"no decision": format!("{output:?}")}));
     (decision, asked.load(Ordering::SeqCst))
 }
 

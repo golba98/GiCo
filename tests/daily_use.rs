@@ -99,7 +99,8 @@ fn path_operands_are_checked_in_a_directory_with_spaces() {
 #[test]
 fn natural_navigation_distinguishes_source_from_a_build_only_remnant() {
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path();
+    // On macOS the temporary folder is reached through a symlink.
+    let home = &tmp.path().canonicalize().unwrap();
     let parent = home.join("Development/5-C++");
     let old = parent.join("Atlas Generator");
     let new = parent.join("Atlas Studio");
@@ -132,7 +133,12 @@ fn natural_navigation_distinguishes_source_from_a_build_only_remnant() {
 #[test]
 fn an_explicit_subdirectory_takes_precedence_over_its_project_name() {
     let home = tempfile::tempdir().unwrap();
-    let source = home.path().join("Development/Atlas");
+    // On macOS the temporary folder is reached through a symlink.
+    let source = home
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Development/Atlas");
     let destination = source.join("assets");
     std::fs::create_dir_all(&destination).unwrap();
     std::fs::write(source.join("package.json"), "{}").unwrap();

@@ -376,8 +376,10 @@ fn setup_adds_and_removes_the_bash_hook() {
 #[test]
 fn the_bash_hook_changes_the_directory_of_the_calling_shell() {
     let home = tempfile::tempdir().unwrap();
-    let start = home.path().join("start");
-    let target = home.path().join("Development/9-Rust 'work';$data");
+    // On macOS the temporary folder is reached through a symlink.
+    let root = home.path().canonicalize().unwrap();
+    let start = root.join("start");
+    let target = root.join("Development/9-Rust 'work';$data");
     std::fs::create_dir(&start).unwrap();
     std::fs::create_dir_all(target.join("project")).unwrap();
     std::fs::write(target.join("project/Cargo.toml"), "[workspace]").unwrap();

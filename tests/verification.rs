@@ -1,6 +1,8 @@
 //! Command verification tests: paths, executables, invented filenames,
 //! capitalization, destructive operations.
 
+mod support;
+
 use std::path::Path;
 
 use gico::context::{ContextEngine, EngineConfig};
@@ -52,6 +54,11 @@ fn invented_wallet_cpp_flagged_with_wallet_cpp_suggestion() {
     let tmp = tempfile::tempdir().unwrap();
     setup_cpp(tmp.path());
     let r = check(tmp.path(), "g++ wallet.cpp -o output");
+    // Where the disk ignores case, the other spelling is the same file and works.
+    if support::ignores_case(tmp.path()) {
+        assert!(!r.has_errors(), "{:?}", r.issues);
+        return;
+    }
     let errs = r.errors();
     assert!(
         errs.iter()
@@ -66,6 +73,11 @@ fn wrong_capitalization_flagged() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "Wallet.cpp");
     let r = check(tmp.path(), "g++ WALLET.CPP -o out");
+    // Where the disk ignores case, the other spelling is the same file and works.
+    if support::ignores_case(tmp.path()) {
+        assert!(!r.has_errors(), "{:?}", r.issues);
+        return;
+    }
     assert!(
         r.errors()
             .iter()

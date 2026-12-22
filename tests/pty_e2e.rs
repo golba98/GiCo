@@ -327,8 +327,10 @@ fn pty_zsh_hook_applies_a_literal_directory_in_the_calling_shell() {
     };
     assert!(zsh.status.success());
     let home = tempfile::tempdir().unwrap();
-    let start = home.path().join("start");
-    let target = home.path().join("Development/9-Rust 'work';$data");
+    // On macOS the temporary folder is reached through a symlink.
+    let root = home.path().canonicalize().unwrap();
+    let start = root.join("start");
+    let target = root.join("Development/9-Rust 'work';$data");
     std::fs::create_dir(&start).unwrap();
     std::fs::create_dir_all(target.join("project")).unwrap();
     std::fs::write(target.join("project/Cargo.toml"), "[workspace]").unwrap();
@@ -688,7 +690,13 @@ fn server_reports_a_listener_while_the_approved_child_is_alive() {
 // --- running commands: a real terminal, job control and stopping -------------
 
 fn approve(dir: &Path, options: &[&str], command: &str) -> PtySession {
+    let path = std::env::var("PATH").unwrap();
+    approve_with_path(dir, options, command, &path)
+}
+
+fn approve_with_path(dir: &Path, options: &[&str], command: &str, path: &str) -> PtySession {
     let mut cmd = CommandBuilder::new(gico_bin());
+    cmd.env("PATH", path);
     cmd.arg("--no-cache");
     cmd.args(options);
     cmd.arg("do the thing");
@@ -1145,7 +1153,7 @@ fn pty_a_pager_through_sudo_shares_the_real_terminal() {
         ("sudo systemctl restart cron", "SEPARATE"),
         ("less big.txt", "SEPARATE"),
     ] {
-        let mut session = approve(dir.path(), &[], &format!("PATH='{path}' {command}"));
+        let mut session = approve_with_path(dir.path(), &[], command, &path);
         let output = session.read_until("\n", Duration::from_secs(1))
             + &session.read_until(expected, Duration::from_secs(5));
         assert!(output.contains(expected), "{command}: {output:?}");

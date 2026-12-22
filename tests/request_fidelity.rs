@@ -306,7 +306,9 @@ fn genuine_target_ambiguity_accepts_a_number_without_guessing() {
 #[test]
 fn navigation_combines_the_project_name_and_documented_purpose() {
     let home = tempfile::tempdir().unwrap();
-    let project = home.path().join("Development/Signal Emulator");
+    // On macOS the temporary folder is reached through a symlink.
+    let root = home.path().canonicalize().unwrap();
+    let project = root.join("Development/Signal Emulator");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("Cargo.toml"), "[workspace]\nmembers=[]").unwrap();
     fs::write(

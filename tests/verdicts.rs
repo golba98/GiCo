@@ -3,6 +3,8 @@
 //! Every case is checked in the same project inside a private home directory:
 //! see `Fixture::new` for the files that exist.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -453,7 +455,6 @@ fn everyday_commands_are_not_held_up() {
             r#"cargo run --release -- --input a.txt"#,
             r#"cargo new app && cd app && cargo run"#,
             r#"cargo test -- --nocapture 2>&1 | tee test.log"#,
-            r#"make -j$(nproc)"#,
             r#"docker run --rm -v "$PWD":/app -w /app node:20 npm test"#,
             r#"docker build -t me/app:latest ."#,
             r#"docker compose up -d"#,
@@ -736,6 +737,17 @@ fn mv_with_the_destination_first_is_checked_too() {
     );
 }
 
+/// The number of processors has another command on each system.
+#[test]
+fn the_number_of_processors_can_be_asked() {
+    let command = if cfg!(target_os = "macos") {
+        "make -j$(sysctl -n hw.ncpu)"
+    } else {
+        "make -j$(nproc)"
+    };
+    expect(&[Verdict::Valid, Verdict::Warning], &[command]);
+}
+
 #[test]
 fn unknown_programs_only_warn_about_missing_paths() {
     let report = check("xdg-open ./nothing-here.pdf");
@@ -750,6 +762,11 @@ fn a_misspelled_input_names_the_real_file() {
         ("cat notes.mdd", "notes.md"),
     ] {
         let report = check(command);
+        // Where the disk ignores case, this one is the same file and works.
+        if command == "cat Notes.md" && support::ignores_case(FIXTURE._home.path()) {
+            assert_eq!(report.verdict(), Verdict::Valid, "{:?}", report.issues);
+            continue;
+        }
         assert_eq!(report.verdict(), Verdict::Blocked, "{command}");
         let text = format!("{:?}", report.issues);
         assert!(text.contains(&format!("'{real}'")), "{command}: {text}");

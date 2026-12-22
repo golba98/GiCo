@@ -63,6 +63,11 @@ fn verifier_catches_invented_wallet_cpp_from_model_output() {
     let bad = "g++ wallet.cpp -o output && ./output";
     let scan = engine().scan(tmp.path()).unwrap();
     let report = verify::verify(bad, tmp.path(), &scan.entries);
+    // Where the disk ignores case, the other spelling is the same file and works.
+    if support::ignores_case(tmp.path()) {
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        return;
+    }
     assert!(report.has_errors());
     let msg = format!("{:?}", report.issues);
     assert!(msg.contains("Wallet.cpp"), "issues: {msg}");

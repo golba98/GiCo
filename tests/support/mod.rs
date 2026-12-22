@@ -111,6 +111,15 @@ impl PtySession {
     }
 }
 
+/// macOS and Windows usually treat `a.txt` and `A.TXT` as the same file, but
+/// both can be told not to. So this asks the disk that holds the test's files.
+pub fn ignores_case(dir: &std::path::Path) -> bool {
+    std::fs::write(dir.join(".case-check"), "").unwrap();
+    let ignores = dir.join(".CASE-CHECK").exists();
+    std::fs::remove_file(dir.join(".case-check")).unwrap();
+    ignores
+}
+
 /// The first message for the model, exactly as it is sent.
 pub fn prompt_for(dir: &std::path::Path, request: &str) -> String {
     prompt_with_budget(
