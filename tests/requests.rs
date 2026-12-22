@@ -96,6 +96,7 @@ const REQUESTS: &[(Project, &str, Expected)] = &[
     (Cargo, "run demo in release mode", Shortcut("cargo run --release")),
     (Cargo, "run this on port 3000 -- --port 3000", Shortcut("cargo run -- --port 3000")),
     (Cargo, "run this on port 3000", Model("cargo run -- --port 3000")),
+    (Cargo, "run the tests in tests/basic.rs", Model("cargo test --test basic")),
     (Cargo, "run the server tests", Model("cargo test server")),
     (Cargo, "show the first commit", Model("git log --reverse")),
     (Cargo, "git commit", Model("git commit")),
@@ -425,4 +426,56 @@ fn everyday_requests_get_the_right_command() {
         *kinds.entry(project).or_insert(0) += 1;
     }
     assert!(REQUESTS.len() >= 40 && kinds.len() >= 4);
+}
+
+#[test]
+fn a_read_only_request_needs_a_typed_yes_before_it_changes_anything() {
+    for (request, command) in [
+        ("list the test files", "rm -r tests"),
+        ("list the test files", "find tests -name '*.rs' -delete"),
+        ("list the docker containers", "docker stop web"),
+        ("count the rows of the csv file", "echo 1 > rows.txt"),
+        ("show the report file", "sudo rm report.md"),
+        ("show my open pull requests", "git push"),
+        ("what uses the most memory", "pkill firefox"),
+    ] {
+        let turn = json!({"kind": "shell", "command": command});
+        let (decision, _) = decide(Cargo, request, turn);
+        assert_eq!(decision["command"], command, "{request}: {decision}");
+        assert_eq!(decision["verdict"], "Confirm", "{request}: {decision}");
+    }
+    for (request, command) in [
+        // Reading as root is still reading.
+        ("show who listens on every port", "sudo ss -ltnp"),
+        ("list the docker containers", "docker ps -a"),
+        ("show the remote branches", "git branch -r"),
+        (
+            "show errors in the report",
+            "grep -i error report.md 2>/dev/null",
+        ),
+        // The second half of these asks for a change.
+        (
+            "find the docker containers and stop them",
+            "docker stop web",
+        ),
+        (
+            "list all files and save them in files.txt",
+            "ls -la > files.txt",
+        ),
+    ] {
+        let turn = json!({"kind": "shell", "command": command});
+        let (decision, _) = decide(Cargo, request, turn);
+        assert_eq!(decision["command"], command, "{request}: {decision}");
+        assert_eq!(decision["verdict"], "Valid", "{request}: {decision}");
+    }
+}
+
+#[test]
+fn a_question_never_becomes_an_install() {
+    for request in ["how do i install docker", "how to install docker?"] {
+        let turn = json!({"kind": "shell", "command": "sudo apt install docker"});
+        let (decision, asked) = decide(Cargo, request, turn);
+        assert!(asked > 0, "{decision}");
+        assert_ne!(decision["kind"], "proposal", "{request}: {decision}");
+    }
 }

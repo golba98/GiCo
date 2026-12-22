@@ -2047,9 +2047,7 @@ fn main() {
                     .any(|i| i.message.to_lowercase().contains("syntax"));
                 let env = if no_candidate {
                     // Keep the legacy score for omitted planner suggestions.
-                    !verify::intent_issues(case.request, "")
-                        .iter()
-                        .any(|issue| issue.severity == verify::Severity::Error)
+                    verify::intent_issues(case.request, "").is_empty()
                 } else {
                     !report.has_errors()
                 };

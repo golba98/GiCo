@@ -328,26 +328,21 @@ fn pty_empty_project_is_informational_no_controls() {
 }
 
 #[test]
-fn pty_intent_mismatch_is_blocked_and_enter_never_runs_it() {
+fn pty_intent_mismatch_warns_and_cancel_does_not_run_it() {
     // A shell source has no build detector, so the mock reaches intent
     // validation regardless of the compilers installed on the host.
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("main.sh"), "echo hello\n").unwrap();
     let dir = tmp.path().to_path_buf();
-    // Mock model insists on an irrelevant `cd` command for a build request.
-    let mut s = spawn_gico_with(&dir, "compile and run this project", "cd .");
-    let out = s.read_until("irrelevant to the request", Duration::from_secs(20));
-    assert!(out.contains("blocked:"), "out: {out:?}");
-    assert!(out.contains("irrelevant to the request"), "out: {out:?}");
-    assert!(
-        !out.contains("↵ run"),
-        "blocked suggestion must not offer run: {out:?}"
-    );
-    // Enter must not execute; then cancel.
-    s.send("\r");
-    std::thread::sleep(Duration::from_millis(400));
+    // Mock model insists on an irrelevant command for a build request.
+    let mut s = spawn_gico_with(&dir, "compile and run this project", "echo ran > proof.txt");
+    let out = s.read_until("c cancel", Duration::from_secs(20));
+    assert!(out.contains("warning:"), "out: {out:?}");
+    assert!(out.contains("does not address the request"), "out: {out:?}");
+    assert!(!out.contains("blocked:"), "out: {out:?}");
     s.send("c");
     assert_eq!(s.wait(), Some(0));
+    assert!(!tmp.path().join("proof.txt").exists());
 }
 
 fn spawn_gico_with(dir: &Path, request: &str, mock_cmd: &str) -> PtySession {

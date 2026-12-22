@@ -76,9 +76,10 @@ fn destination_change_or_alternate_effect_needs_new_approval() {
         "sort -n values > sorted.txt",
         "sort values > different.txt",
     ] {
+        // A guess about the meaning only warns.
         assert_eq!(
             candidate(root, req, Some(edit)).report.verdict(),
-            Verdict::Blocked
+            Verdict::Warning
         );
     }
     fs::write(root.join("sorted.txt"), "new unrelated data").unwrap();
@@ -112,7 +113,7 @@ fn project_run_steps_use_the_subcommand_and_verified_manifest() {
     ] {
         assert_eq!(
             candidate(root, req, Some(cmd)).report.verdict(),
-            Verdict::Blocked
+            Verdict::Warning
         );
     }
     fs::write(
@@ -161,7 +162,7 @@ fn printing_or_filtering_cannot_replace_its_input() {
             "display each distinct reading in sensor",
             Some(cmd),
         );
-        assert_eq!(c.report.verdict(), Verdict::Blocked, "{cmd}");
+        assert_eq!(c.report.verdict(), Verdict::Confirm, "{cmd}");
     }
     let c = candidate(
         root.path(),
@@ -259,7 +260,7 @@ fn virtual_workspace_launches_the_verified_gui_subcommand_with_features() {
     for wrong in ["cargo run --release", "cargo run --release --bin daemon"] {
         assert_eq!(
             candidate(root, request, Some(wrong)).report.verdict(),
-            Verdict::Blocked
+            Verdict::Warning
         );
     }
     let raw = ContextEngine::new(Default::default()).scan(root).unwrap();
