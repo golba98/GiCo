@@ -538,7 +538,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let tok = CancelToken::new();
         let r = exec_shell(
-            "echo out; echo err >&2; exit 3",
+            "printf '\\033[31merr\\033[0m\\n' >&2; exit 3",
             tmp.path(),
             &tok,
             Duration::from_secs(10),
@@ -546,8 +546,7 @@ mod tests {
         .unwrap();
         assert_eq!(r.exit_code, Some(3));
         assert!(!r.success);
-        assert!(r.stdout_tail.contains("out"));
-        assert!(r.stderr_tail.contains("err"));
+        assert_eq!(r.stderr_tail, "err\n");
     }
 
     #[test]
