@@ -13,6 +13,25 @@ const INTERPRETERS: &[&str] = &[
 ];
 const DOWNLOADERS: &[&str] = &["curl", "wget", "aria2c", "http", "https"];
 
+/// Programs that turn the sources in this folder into a program.
+const BUILDERS: &[&str] = &[
+    "cargo",
+    "cl",
+    "clang",
+    "clang++",
+    "cmake",
+    "dotnet",
+    "g++",
+    "gcc",
+    "go",
+    "make",
+    "mingw32-make",
+    "msbuild",
+    "ninja",
+    "nmake",
+    "rustc",
+];
+
 /// Programs that destroy data on whole disks.
 const DISKS: &[&str] = &["diskpart", "format", "clean"];
 
@@ -171,7 +190,9 @@ impl Checker<'_> {
             output.taint(value);
         }
         output.processes = false;
+        let first = !self.state.may_create || self.state.built;
         self.known_program(&name, values, &args, input);
+        self.state.built = first && !has_folder && BUILDERS.contains(&name.as_str());
         if DOWNLOADERS.contains(&name.as_str()) {
             output.download = true;
         } else if !has_folder {

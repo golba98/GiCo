@@ -133,6 +133,8 @@ pub struct State {
     pub created: HashMap<String, Origin>,
     /// A program may have created files that GiCo cannot name.
     pub may_create: bool,
+    /// Only tools that build this project may have done that.
+    pub built: bool,
     /// Variables may have been set in a place GiCo does not see.
     pub loose: bool,
 }
@@ -163,6 +165,7 @@ impl State {
         self.functions.extend(other.functions);
         self.created.extend(other.created);
         self.may_create |= other.may_create;
+        self.built &= other.built;
         self.loose |= other.loose;
     }
 }

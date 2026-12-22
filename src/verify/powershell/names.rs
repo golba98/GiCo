@@ -44,6 +44,7 @@ gci get-childitem
 gcm get-command
 gcb get-clipboard
 gdr get-psdrive
+gerr get-error
 get-ciminstances get-ciminstance
 ghy get-history
 gi get-item

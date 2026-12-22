@@ -45,7 +45,10 @@ pub fn quote(text: &str) -> String {
 /// An argument for another program. The old version does not mark quotes
 /// inside it, and leaves out an empty one.
 fn argument(text: &str, old: bool) -> String {
-    if !old || !text.is_empty() && !text.contains('"') {
+    // The old version puts a text with spaces in quotes as it is, and `\` in front
+    // of the last quote would protect it.
+    let ends = old && text.ends_with('\\') && text.contains(char::is_whitespace);
+    if !old || !text.is_empty() && !text.contains('"') && !ends {
         // PowerShell would take `-Dx=1.2` apart at the dot.
         let whole = is_plain(text) && !(text.starts_with('-') && text.contains(['.', ':', '%']));
         return if whole || text == "." {
@@ -66,6 +69,9 @@ fn argument(text: &str, old: bool) -> String {
         }
         backslashes = if c == '\\' { backslashes + 1 } else { 0 };
         out.push(c);
+    }
+    if ends {
+        out.push_str(&"\\".repeat(backslashes));
     }
     in_quotes(&out)
 }

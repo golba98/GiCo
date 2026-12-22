@@ -275,6 +275,7 @@ impl Checker<'_> {
                 self.confirm(format!("GiCo does not know what '{name}' does"));
                 self.state.loose = true;
                 self.state.may_create = true;
+                self.state.built = false;
                 Value::open()
             }
             Meaning::Program(name) => {
@@ -651,6 +652,7 @@ impl Checker<'_> {
                     self.confirm("replaces existing files with the ones in the archive");
                 }
                 self.state.may_create = true;
+                self.state.built = false;
             }
 
             // --- the network
@@ -1167,6 +1169,19 @@ impl Checker<'_> {
         }
     }
 
+    /// Can this be a program that a build in the same command makes?
+    fn builds(&self, path: &str) -> bool {
+        let folder = format!(r"{}\", self.world.cwd.trim_end_matches('\\')).to_lowercase();
+        let real = self.world.disk.real(path);
+        let real = real.as_deref().unwrap_or(path).to_lowercase();
+        let name = real.rsplit('\\').next().unwrap_or_default();
+        self.state.built
+            && !self.state.loose
+            && real.starts_with(&folder)
+            && path.to_lowercase().starts_with(&folder)
+            && (name.ends_with(".exe") || !name.contains('.'))
+    }
+
     /// Check running or opening a file by its path. True if it is there.
     pub fn runs_file(&mut self, text: &str) -> bool {
         let mut there = false;
@@ -1192,6 +1207,8 @@ impl Checker<'_> {
                 self.confirm(format!("runs '{text}', which this command {how} first"));
             } else if path.starts_with(r"\\") {
                 self.confirm(format!("runs '{text}' from another computer"));
+            } else if !exists && self.builds(&path) {
+                // The build before it makes this program.
             } else if !exists {
                 if self.sure && !self.state.may_create && !self.state.loose {
                     self.block(format!("program path does not exist: '{text}'"), None);
