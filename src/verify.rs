@@ -3665,6 +3665,46 @@ fn plain_commands(command: &str) -> Vec<(Vec<String>, Vec<String>)> {
         .collect()
 }
 
+/// Programs that wait for keys on the terminal behind stderr, or that start
+/// `less`, which does.
+const PAGERS: &[&str] = &[
+    "git",
+    "journalctl",
+    "less",
+    "man",
+    "more",
+    "most",
+    "nvim",
+    "vi",
+    "view",
+    "vim",
+];
+
+/// True if the command shows something page by page through `sudo`.
+pub(crate) fn pages_through_sudo(command: &str) -> bool {
+    let nodes = parse(command, 0).unwrap_or_default();
+    let mut commands = Vec::new();
+    simple_commands(&nodes, &mut commands);
+    commands.iter().any(|c| {
+        let found = unwrap(&c.words);
+        let words: Vec<String> = found.words.iter().map(Word::text).collect();
+        let Some((program, arguments)) = words.split_first() else {
+            return false;
+        };
+        let pages = match base_name(program) {
+            "systemctl" => arguments
+                .iter()
+                .find(|a| !a.starts_with('-'))
+                .is_none_or(|a| {
+                    matches!(a.as_str(), "status" | "show" | "cat" | "help")
+                        || a.starts_with("list-")
+                }),
+            name => PAGERS.contains(&name),
+        };
+        pages && found.wrappers.iter().any(|w| w == "sudo")
+    })
+}
+
 /// Programs that only show something.
 const LOOKS: &[&str] = &[
     "cat", "cd", "date", "df", "du", "echo", "file", "find", "grep", "head", "less", "ls", "more",

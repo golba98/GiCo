@@ -1093,3 +1093,153 @@ fn pty_a_second_interrupt_kills_a_command_that_does_not_stop() {
     assert_eq!(session.wait(), Some(130));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+/// Like `less`, and like vim when it reads a pipe: single keys come from the
+/// terminal behind stderr and not from stdin.
+fn write_pager(dir: &Path) {
+    std::fs::write(
+        dir.join("pager.py"),
+        r#"import os, signal, sys, termios
+tty = os.open(os.ttyname(2), os.O_RDWR)
+cooked = termios.tcgetattr(tty)
+stdin = termios.tcgetattr(0) if os.isatty(0) else None
+def raw():
+    modes = termios.tcgetattr(tty)
+    modes[3] &= ~(termios.ICANON | termios.ECHO)
+    termios.tcsetattr(tty, termios.TCSADRAIN, modes)
+def suspend(*_):
+    termios.tcsetattr(tty, termios.TCSADRAIN, cooked)
+    signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGTSTP)
+    signal.signal(signal.SIGTSTP, suspend)
+    raw()
+    print("PAGER_AGAIN", flush=True)
+signal.signal(signal.SIGTSTP, suspend)
+signal.signal(signal.SIGINT, lambda *_: print("PAGER_SIGINT", flush=True))
+raw()
+print("PAGER_READY", flush=True)
+count = 0
+while True:
+    key = os.read(tty, 1)
+    if key == b"x":
+        count += 1
+        continue
+    print("key=%s." % key.hex(), flush=True)
+    if key == b"Z":
+        print("pasted=%d." % count, flush=True)
+    if key == b"q":
+        break
+termios.tcsetattr(tty, termios.TCSADRAIN, cooked)
+if stdin:  # like man, which puts the terminal back itself
+    termios.tcsetattr(0, termios.TCSANOW, stdin)
+    print("PAGER_DONE", flush=True)
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn pty_a_pager_gets_its_keys_and_leaves_a_normal_terminal() {
+    let dir = fixture_dir();
+    write_pager(dir.path());
+    let long = Duration::from_secs(5);
+    let mut session = approve(
+        dir.path(),
+        &[],
+        "seq 3 | python3 pager.py; echo NEXT; read line; echo received:$line",
+    );
+    let expect = |session: &PtySession, text: &str| {
+        let output = session.read_until(text, long);
+        assert!(output.contains(text), "wanted {text:?}, got {output:?}");
+        output
+    };
+    expect(&session, "PAGER_READY");
+    std::thread::sleep(Duration::from_millis(200));
+    session.send("G");
+    let output = expect(&session, "key=47.");
+    assert!(!output.contains('G'), "the key was echoed: {output:?}");
+    session.send("\r\x1b[A");
+    expect(&session, "key=0a.");
+    expect(&session, "key=41.");
+    // A long paste arrives complete and in order.
+    session.send(&format!("{}Z", "x".repeat(6000)));
+    expect(&session, "pasted=6000.");
+    session.send("q");
+    expect(&session, "NEXT");
+    std::thread::sleep(Duration::from_millis(200));
+    session.send("typed\r");
+    let output = expect(&session, "received:typed");
+    assert_eq!(output.matches("typed").count(), 2, "{output:?}");
+    session.wait();
+}
+
+#[test]
+fn pty_a_pager_can_be_suspended_and_resumed() {
+    let dir = fixture_dir();
+    write_pager(dir.path());
+    let long = Duration::from_secs(5);
+    let mut session = spawn_job(dir.path(), "", "python3 pager.py");
+    let expect = |session: &PtySession, text: &str| {
+        let output = session.read_until(text, long);
+        assert!(output.contains(text), "wanted {text:?}, got {output:?}");
+    };
+    expect(&session, "PAGER_READY");
+    std::thread::sleep(Duration::from_millis(200));
+    session.send("\x1a");
+    expect(&session, "Stopped");
+    expect(&session, "PROMPT> ");
+    session.send("echo shell-$((40 + 2)); stty -a | grep -o ' echo '\r");
+    expect(&session, "shell-42");
+    expect(&session, " echo ");
+    session.send("fg\r");
+    expect(&session, "PAGER_AGAIN");
+    std::thread::sleep(Duration::from_millis(200));
+    session.send("j");
+    expect(&session, "key=6a.");
+    session.send("\x03");
+    expect(&session, "PAGER_SIGINT");
+    session.send("q");
+    expect(&session, "PAGER_DONE");
+    expect(&session, "PROMPT> ");
+    session.send("stty -a | grep -o ' echo '; exit 0\r");
+    expect(&session, " echo ");
+    assert_eq!(session.wait(), Some(0));
+}
+
+/// `sudo` gives a program a terminal of its own, except for a stderr that is
+/// not the user's terminal. A pager would wait for keys that never come.
+#[test]
+fn pty_a_pager_through_sudo_shares_the_real_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fixture_dir();
+    std::fs::write(dir.path().join("big.txt"), "text").unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let same = "#!/bin/sh\ntest \"$(tty)\" = \"$(tty <&2)\" && echo SAME || echo SEPARATE\n";
+    for (name, script) in [
+        ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
+        ("less", same),
+        ("systemctl", same),
+    ] {
+        let path = bin.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    for (command, expected) in [
+        ("sudo less big.txt", "SAME"),
+        ("sudo systemctl status cron", "SAME"),
+        // The error text of these is still kept for refine.
+        ("sudo systemctl restart cron", "SEPARATE"),
+        ("less big.txt", "SEPARATE"),
+    ] {
+        let mut session = approve(dir.path(), &[], &format!("PATH='{path}' {command}"));
+        let output = session.read_until("\n", Duration::from_secs(1))
+            + &session.read_until(expected, Duration::from_secs(5));
+        assert!(output.contains(expected), "{command}: {output:?}");
+        assert_eq!(session.wait(), Some(0), "{command}");
+    }
+}

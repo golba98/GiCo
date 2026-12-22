@@ -94,7 +94,16 @@ struct Terminal {
     /// Modes of a suspended command, put back when it continues.
     suspended_modes: Option<libc::termios>,
     lent: bool,
+    /// Set while GiCo passes keys on to the command, see `follow_keyboard`.
+    relay: Option<Relay>,
     signals: libc::sigset_t,
+}
+
+struct Relay {
+    /// Modes to put back on the real terminal afterwards.
+    modes: libc::termios,
+    /// Keys the command has not taken yet.
+    keys: Vec<u8>,
 }
 
 impl Terminal {
@@ -104,7 +113,7 @@ impl Terminal {
         if !io::stdin().is_terminal() || foreground_group() != ours {
             return Ok(None);
         }
-        let modes = terminal_modes()?;
+        let modes = terminal_modes(libc::STDIN_FILENO)?;
         // GiCo shows stderr and changes terminal modes while the command has
         // the terminal. SIGTTOU would stop GiCo for that.
         let signals = unsafe {
@@ -120,13 +129,14 @@ impl Terminal {
             modes,
             suspended_modes: None,
             lent: false,
+            relay: None,
             signals,
         }))
     }
 
     /// Hand the terminal to the command if the shell has given it to GiCo.
     fn lend(&mut self, command: libc::pid_t) -> io::Result<()> {
-        if self.lent || foreground_group() != self.ours {
+        if self.lent || self.relay.is_some() || foreground_group() != self.ours {
             return Ok(());
         }
         if let Some(modes) = self.suspended_modes.take() {
@@ -157,8 +167,9 @@ impl Terminal {
         {
             std::thread::sleep(Duration::from_millis(5));
         }
+        self.stop_relay()?;
         if self.lent {
-            self.suspended_modes = Some(terminal_modes()?);
+            self.suspended_modes = Some(terminal_modes(libc::STDIN_FILENO)?);
             self.take_back();
             set_terminal_modes(&self.modes)?;
         }
@@ -169,10 +180,86 @@ impl Terminal {
         self.lend(command)?;
         group::signal_process_group_id(command, libc::SIGCONT).map(drop)
     }
+
+    /// Pagers such as `less`, and vim when it reads a pipe, take their keys
+    /// from the terminal behind stderr. For an approved command that is the
+    /// pseudo-terminal, so GiCo reads the keys and passes them on for as long
+    /// as the program has it in single-key mode.
+    fn follow_keyboard(&mut self, command: libc::pid_t, pty: &File) -> io::Result<()> {
+        let theirs = terminal_modes(pty.as_raw_fd())?;
+        if theirs.c_lflag & libc::ICANON != 0 {
+            return self.stop_relay();
+        }
+        if self.relay.is_none() {
+            let modes = terminal_modes(libc::STDIN_FILENO)?;
+            // In single-key mode itself, so the command reads stdin after all.
+            if !self.lent || modes.c_lflag & libc::ICANON == 0 {
+                return Ok(());
+            }
+            let mut keys = modes;
+            keys.c_iflag &= theirs.c_iflag & libc::IXON;
+            keys.c_lflag = 0;
+            keys.c_cc[libc::VMIN] = 1;
+            keys.c_cc[libc::VTIME] = 0;
+            self.take_back();
+            set_terminal_modes(&keys)?;
+            self.relay = Some(Relay {
+                modes,
+                keys: Vec::new(),
+            });
+        }
+        let Some(relay) = self.relay.as_mut() else {
+            return Ok(());
+        };
+        if relay.keys.is_empty() && wait_for(libc::STDIN_FILENO, libc::POLLIN, Duration::ZERO) {
+            let mut chunk = [0; 1024];
+            // Not through `io::stdin`, which would keep part of a long paste.
+            let count =
+                unsafe { libc::read(libc::STDIN_FILENO, chunk.as_mut_ptr().cast(), chunk.len()) };
+            for key in &chunk[..usize::try_from(count).unwrap_or(0)] {
+                match signal_for(*key, &theirs) {
+                    Some(signal) => {
+                        let _ = group::signal_process_group_id(command, signal);
+                    }
+                    None => relay.keys.push(*key),
+                }
+            }
+        }
+        if !relay.keys.is_empty() {
+            match (&mut &*pty).write(&relay.keys) {
+                Ok(count) => drop(relay.keys.drain(..count)),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    fn stop_relay(&mut self) -> io::Result<()> {
+        match self.relay.take() {
+            Some(relay) => set_terminal_modes(&relay.modes),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The signal a key stands for, if the program left that to the terminal.
+fn signal_for(key: u8, modes: &libc::termios) -> Option<libc::c_int> {
+    if key == 0 || modes.c_lflag & libc::ISIG == 0 {
+        return None;
+    }
+    [
+        (libc::VINTR, libc::SIGINT),
+        (libc::VQUIT, libc::SIGQUIT),
+        (libc::VSUSP, libc::SIGTSTP),
+    ]
+    .into_iter()
+    .find_map(|(name, signal)| (modes.c_cc[name] == key).then_some(signal))
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        let _ = self.stop_relay();
         self.take_back();
         unsafe {
             libc::sigprocmask(libc::SIG_SETMASK, &self.signals, std::ptr::null_mut());
@@ -184,10 +271,10 @@ fn foreground_group() -> libc::pid_t {
     unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) }
 }
 
-fn terminal_modes() -> io::Result<libc::termios> {
+fn terminal_modes(fd: RawFd) -> io::Result<libc::termios> {
     unsafe {
         let mut modes = std::mem::zeroed();
-        syscall(libc::tcgetattr(libc::STDIN_FILENO, &mut modes))?;
+        syscall(libc::tcgetattr(fd, &mut modes))?;
         Ok(modes)
     }
 }
@@ -232,7 +319,8 @@ fn is_running(group: libc::pid_t) -> bool {
 
 enum ChildState {
     Running,
-    Stopped,
+    /// By this signal.
+    Stopped(libc::c_int),
     Ended(ExitStatus),
 }
 
@@ -245,7 +333,7 @@ fn child_state(pid: libc::pid_t) -> io::Result<ChildState> {
             error if error.kind() == io::ErrorKind::Interrupted => Ok(ChildState::Running),
             error => Err(error),
         },
-        _ if libc::WIFSTOPPED(status) => Ok(ChildState::Stopped),
+        _ if libc::WIFSTOPPED(status) => Ok(ChildState::Stopped(libc::WSTOPSIG(status))),
         _ => Ok(ChildState::Ended(ExitStatus::from_raw(status))),
     }
 }
@@ -313,34 +401,31 @@ fn open_pty() -> io::Result<(OwnedFd, OwnedFd)> {
 
 /// The command's stderr: shown at once, with the first and last part kept so a
 /// failure can be explained.
+#[derive(Default)]
 struct ErrorOutput {
-    source: File,
+    /// None once it has ended, or if the command has the real terminal.
+    source: Option<File>,
     bytes: HeadTailBuffer<4096>,
-    eof: bool,
     /// Rows, columns and pixels last given to the command's pseudo-terminal.
     size: Option<[u16; 4]>,
 }
 
 impl ErrorOutput {
-    fn new(source: OwnedFd) -> io::Result<Self> {
+    fn read_from(&mut self, source: OwnedFd) -> io::Result<()> {
         let fd = source.as_raw_fd();
         unsafe {
             let flags = libc::fcntl(fd, libc::F_GETFL);
             syscall(flags)?;
             syscall(libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK))?;
         }
-        Ok(Self {
-            source: source.into(),
-            bytes: HeadTailBuffer::default(),
-            eof: false,
-            size: None,
-        })
+        self.source = Some(source.into());
+        Ok(())
     }
 
     /// Give the pseudo-terminal the size of the real one. True if it changed.
     /// While a command runs, the kernel reports a resize to it and not to GiCo.
     fn follow_window_size(&mut self) -> bool {
-        let Some(size) = window_size(libc::STDERR_FILENO) else {
+        let (Some(size), Some(pty)) = (window_size(libc::STDERR_FILENO), &self.source) else {
             return false;
         };
         let new = [size.ws_row, size.ws_col, size.ws_xpixel, size.ws_ypixel];
@@ -348,20 +433,22 @@ impl ErrorOutput {
             return false;
         }
         self.size = Some(new);
-        unsafe { libc::ioctl(self.source.as_raw_fd(), libc::TIOCSWINSZ, &size) == 0 }
+        unsafe { libc::ioctl(pty.as_raw_fd(), libc::TIOCSWINSZ, &size) == 0 }
     }
 
     /// Show what has arrived, waiting up to `patience` for something to arrive.
     fn forward(&mut self, patience: Duration) -> io::Result<()> {
-        if self.eof {
+        let Some(source) = self.source.as_mut() else {
             std::thread::sleep(patience);
             return Ok(());
+        };
+        if !wait_for(source.as_raw_fd(), libc::POLLIN, patience) {
+            return Ok(());
         }
-        wait_for(self.source.as_raw_fd(), libc::POLLIN, patience);
         let mut chunk = [0; 8192];
         for _ in 0..8 {
-            match self.source.read(&mut chunk) {
-                Ok(0) => self.eof = true,
+            match source.read(&mut chunk) {
+                Ok(0) => self.source = None,
                 Ok(n) => {
                     self.bytes.push_chunk(&chunk[..n]);
                     show(&chunk[..n])?;
@@ -370,7 +457,7 @@ impl ErrorOutput {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                 // A pseudo-terminal reports its end like this.
-                Err(error) if error.raw_os_error() == Some(libc::EIO) => self.eof = true,
+                Err(error) if error.raw_os_error() == Some(libc::EIO) => self.source = None,
                 Err(error) => return Err(error),
             }
             break;
@@ -385,13 +472,14 @@ impl ErrorOutput {
     }
 }
 
-fn wait_for(fd: RawFd, events: libc::c_short, patience: Duration) {
+/// False if nothing happened in time.
+fn wait_for(fd: RawFd, events: libc::c_short, patience: Duration) -> bool {
     let mut poll = libc::pollfd {
         fd,
         events,
         revents: 0,
     };
-    unsafe { libc::poll(&mut poll, 1, patience.as_millis() as libc::c_int) };
+    unsafe { libc::poll(&mut poll, 1, patience.as_millis() as libc::c_int) > 0 }
 }
 
 /// Write to our stderr. The command shares the terminal and may have made it
@@ -414,6 +502,8 @@ fn show(mut bytes: &[u8]) -> io::Result<()> {
 
 /// How long to wait for output before looking at the command itself again.
 const PAUSE: Duration = Duration::from_millis(20);
+/// The same while GiCo passes keys on, short enough not to be noticed.
+const KEY_PAUSE: Duration = Duration::from_millis(5);
 
 /// Execute an approved command in its own process group. It gets the real
 /// stdin and stdout, and a pseudo-terminal for stderr if ours is a terminal.
@@ -423,10 +513,23 @@ pub fn exec_shell(
     cancel: &CancelToken,
     timeout: Duration,
 ) -> io::Result<ExecOutcome> {
+    exec_command(command, cwd, cancel, timeout, None)
+}
+
+pub(super) fn exec_command(
+    command: &str,
+    cwd: &Path,
+    cancel: &CancelToken,
+    timeout: Duration,
+    readiness: Option<super::readiness::Readiness>,
+) -> io::Result<ExecOutcome> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let mut builder = Command::new(shell);
     builder.arg("-c").arg(command);
-    exec_process(builder, cwd, cancel, timeout, None)
+    // sudo gives a pager a terminal of its own, except for a stderr that is not
+    // the user's terminal. The pager would wait there for keys sudo has taken.
+    let share_stderr = io::stderr().is_terminal() && crate::verify::pages_through_sudo(command);
+    exec_process(builder, cwd, cancel, timeout, readiness, share_stderr)
 }
 
 pub(super) fn exec_process(
@@ -435,6 +538,7 @@ pub(super) fn exec_process(
     cancel: &CancelToken,
     timeout: Duration,
     readiness: Option<super::readiness::Readiness>,
+    share_stderr: bool,
 ) -> io::Result<ExecOutcome> {
     if cancel.is_cancelled() {
         return Ok(outcome(None, true, false, false, String::new(), 0));
@@ -446,17 +550,16 @@ pub(super) fn exec_process(
         .current_dir(cwd)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit());
-    let pty = io::stderr()
-        .is_terminal()
-        .then(|| open_pty().ok())
-        .flatten();
+    let wants_pty = !share_stderr && io::stderr().is_terminal();
+    let pty = wants_pty.then(|| open_pty().ok()).flatten();
     let on_terminal = pty.is_some();
-    let mut stderr = None;
+    let mut stderr = ErrorOutput::default();
     if let Some((ours, theirs)) = pty {
-        let mut output = ErrorOutput::new(ours)?;
-        output.follow_window_size();
-        stderr = Some(output);
+        stderr.read_from(ours)?;
+        stderr.follow_window_size();
         command_builder.stderr(Stdio::from(theirs));
+    } else if share_stderr {
+        command_builder.stderr(Stdio::inherit());
     } else {
         command_builder.stderr(Stdio::piped());
     }
@@ -484,10 +587,9 @@ pub(super) fn exec_process(
     let mut reaped = false;
     let mut observer = readiness.map(super::readiness::Observer::new);
     let result = (|| {
-        let mut stderr = match stderr {
-            Some(stderr) => stderr,
-            None => ErrorOutput::new(child.stderr.take().expect("piped stderr").into())?,
-        };
+        if let Some(pipe) = child.stderr.take() {
+            stderr.read_from(pipe.into())?;
+        }
         let mut stopping: Option<Stopping> = None;
         let status = loop {
             match child_state(pgid)? {
@@ -495,11 +597,20 @@ pub(super) fn exec_process(
                     reaped = true;
                     break Some(status);
                 }
-                ChildState::Stopped if stopping.is_some() => {
+                ChildState::Stopped(_) if stopping.is_some() => {
                     let _ = group::signal_process_group_id(pgid, libc::SIGCONT);
                 }
-                ChildState::Stopped => {
+                ChildState::Stopped(signal) => {
                     if let Some(terminal) = terminal.as_mut() {
+                        // Not suspended by the user: it needs the terminal that
+                        // GiCo took to pass keys on, as `man` does at its end.
+                        if terminal.relay.is_some()
+                            && matches!(signal, libc::SIGTTOU | libc::SIGTTIN)
+                        {
+                            terminal.stop_relay()?;
+                            terminal.lend(pgid)?;
+                            continue;
+                        }
                         let since = Instant::now();
                         terminal.suspend(pgid)?;
                         suspended += since.elapsed();
@@ -533,7 +644,16 @@ pub(super) fn exec_process(
             if on_terminal && stderr.follow_window_size() {
                 let _ = group::signal_process_group_id(pgid, libc::SIGWINCH);
             }
-            stderr.forward(PAUSE)?;
+            let mut patience = PAUSE;
+            if let (true, Some(terminal), Some(pty)) =
+                (on_terminal, terminal.as_mut(), &stderr.source)
+            {
+                terminal.follow_keyboard(pgid, pty)?;
+                if terminal.relay.is_some() {
+                    patience = KEY_PAUSE;
+                }
+            }
+            stderr.forward(patience)?;
         };
         if let Some(stopping) = stopping.as_ref().filter(|_| status.is_some()) {
             // The shell has ended. Its children get the rest of the time.
@@ -545,7 +665,7 @@ pub(super) fn exec_process(
 
         // A program left in the background can hold stderr open after the end.
         let drain_start = Instant::now();
-        while !stderr.eof && drain_start.elapsed() < Duration::from_millis(50) {
+        while stderr.source.is_some() && drain_start.elapsed() < Duration::from_millis(50) {
             stderr.forward(Duration::from_millis(5))?;
         }
         let mut outcome = outcome(
@@ -559,7 +679,9 @@ pub(super) fn exec_process(
         outcome.readiness = observer.map(super::readiness::Observer::finish);
         // A program that was killed could not put the terminal back in order.
         if let Some(terminal) = terminal.as_mut() {
-            if terminal.lent && (outcome.killed || outcome.exit_code.is_some_and(|c| c > 128)) {
+            let abnormal = outcome.killed || outcome.exit_code.is_some_and(|code| code > 128);
+            if abnormal && (terminal.lent || terminal.relay.is_some()) {
+                terminal.stop_relay()?;
                 terminal.take_back();
                 set_terminal_modes(&terminal.modes)?;
             }

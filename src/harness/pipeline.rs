@@ -85,14 +85,13 @@ impl ApprovedOperation {
             Operation::Argv(argv) => {
                 let mut builder = std::process::Command::new(&argv[0]);
                 builder.args(&argv[1..]);
-                super::process::exec_process(builder, &self.cwd, cancel, timeout, self.readiness)
+                let ready = self.readiness;
+                super::process::exec_process(builder, &self.cwd, cancel, timeout, ready, false)
                     .map(Dispatch::Shell)
             }
             Operation::Shell(command) => {
-                let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-                let mut builder = std::process::Command::new(shell);
-                builder.args(["-c", &command]);
-                super::process::exec_process(builder, &self.cwd, cancel, timeout, self.readiness)
+                let ready = self.readiness;
+                super::process::exec_command(&command, &self.cwd, cancel, timeout, ready)
                     .map(Dispatch::Shell)
             }
             Operation::Navigate(target) => {
