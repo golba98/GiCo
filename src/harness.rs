@@ -552,6 +552,25 @@ mod tests {
     }
 
     #[test]
+    fn long_error_output_is_cut_between_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = exec_shell(
+            "i=0; while [ $i -lt 600 ]; do echo \"line $i token=abcdefgh\" >&2; i=$((i+1)); done",
+            tmp.path(),
+            &CancelToken::new(),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(r.stderr_tail.starts_with("line 0 token=abcdefgh\n"));
+        assert!(r.stderr_tail.ends_with("\nline 599 token=abcdefgh\n"));
+        assert!(r.stderr_tail.len() < 4200 && r.stderr_omitted_bytes > 10_000);
+        for line in r.stderr_tail.lines() {
+            let whole = line.starts_with("line ") && line.ends_with(" token=abcdefgh");
+            assert!(whole || line.starts_with("[... about "), "{line:?}");
+        }
+    }
+
+    #[test]
     fn exec_shell_kills_on_timeout() {
         let tmp = tempfile::tempdir().unwrap();
         let tok = CancelToken::new();
