@@ -16,6 +16,7 @@ struct PtySession {
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     rx: mpsc::Receiver<u8>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
 }
 
 fn spawn_gico(dir: &Path, mock_cmd: &str) -> PtySession {
@@ -55,7 +56,12 @@ fn spawn_pty_at_width(cmd: CommandBuilder, cols: u16) -> PtySession {
         }
     });
     let writer = pair.master.take_writer().expect("writer");
-    PtySession { writer, child, rx }
+    PtySession {
+        writer,
+        child,
+        rx,
+        master: pair.master,
+    }
 }
 
 impl PtySession {
@@ -378,7 +384,14 @@ fn pty_foreground_command_can_read_stdin() {
 #[test]
 fn pty_interrupt_reaches_the_approved_foreground_group() {
     let dir = fixture_dir();
-    let mut session = spawn_gico(dir.path(), "echo READY; sleep 30");
+    // READY comes from the program itself: a shell that is just starting its
+    // next program would only act on Ctrl+C after that program ends.
+    std::fs::write(
+        dir.path().join("wait.py"),
+        "import time\nprint('READY', flush=True)\ntime.sleep(30)\n",
+    )
+    .unwrap();
+    let mut session = spawn_gico(dir.path(), "python3 wait.py");
     assert!(session
         .read_until("↵ run", Duration::from_secs(5))
         .contains("↵ run"));
@@ -770,4 +783,19 @@ fn server_reports_a_listener_while_the_approved_child_is_alive() {
         .contains("Listening on local port"));
     session.send("\x03");
     assert_eq!(session.wait(), Some(130));
+}
+
+// --- running commands: a real terminal, job control and stopping -------------
+
+#[test]
+fn approved_commands_have_no_time_limit_by_default() {
+    let help = std::process::Command::new(gico_bin())
+        .arg("--help")
+        .output()
+        .unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    let option = help.split("--exec-timeout").nth(1).unwrap();
+    let option = option.split("\n  -").next().unwrap();
+    assert!(option.contains("no limit"), "{option}");
+    assert!(!option.contains("3600"), "{option}");
 }
