@@ -178,6 +178,16 @@ impl Config {
     }
 
     pub fn client(&self) -> Result<crate::llm::LlmClient, String> {
+        if self.model.trim().is_empty() {
+            return Err(
+                "No model is set. Choose one with: gico setup, or name one with --model".into(),
+            );
+        }
+        self.client_without_model()
+    }
+
+    /// For listing and choosing models. A llama.cpp server has no default one.
+    pub fn client_without_model(&self) -> Result<crate::llm::LlmClient, String> {
         use crate::llm::{Backend, LlmClient};
         let backend = Backend::parse(&self.backend)
             .ok_or_else(|| format!("unknown backend {}", self.backend))?;
@@ -193,7 +203,6 @@ impl Config {
             );
         }
         if self.model.chars().any(char::is_control)
-            || self.model.trim().is_empty()
             || !(512..=65536).contains(&self.context_size)
             || self.max_tokens == 0
             || self.max_tokens >= self.context_size

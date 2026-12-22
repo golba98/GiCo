@@ -1,6 +1,8 @@
 //! The first minutes with GiCo: clear errors, setup, and a command line that
 //! accepts options in any place.
 
+mod support;
+
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
@@ -10,7 +12,11 @@ use std::{
 };
 
 use gico::llm::{Backend, LlmClient};
+use portable_pty::CommandBuilder;
 use serde_json::json;
+use support::{spawn_pty, PtySession};
+
+const LONG: Duration = Duration::from_secs(5);
 
 /// An Ollama server with these models. Chat requests get status 404.
 fn ollama(models: &'static [&'static str]) -> String {
@@ -160,4 +166,99 @@ fn a_slow_model_is_not_reported_as_a_stopped_server() {
     let expected = format!("Ollama at {endpoint} did not answer in time");
     assert!(error.contains(&expected), "{error}");
     assert!(!error.contains("not running"), "{error}");
+}
+
+fn setup_in_terminal(home: &Path, arguments: &[&str]) -> PtySession {
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_gico"));
+    cmd.args(arguments);
+    for (name, value) in environment(home) {
+        cmd.env(name, value);
+    }
+    for name in UNSET {
+        cmd.env_remove(name);
+    }
+    cmd.cwd(home);
+    spawn_pty(cmd)
+}
+
+fn saved_model(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(home.join(".config/gico/config.toml")).ok()?;
+    let config: toml::Value = toml::from_str(&text).unwrap();
+    Some(config["model"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn setup_lets_the_user_pick_an_installed_model() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = ollama(&["first:1b", "second:3b", "third:7b"]);
+    let mut session = setup_in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
+    let shown = session.read_until("Model number", LONG);
+    assert!(
+        shown.contains("1  first:1b") && shown.contains("3  third:7b"),
+        "{shown:?}"
+    );
+    // Not on the list, so it is asked again.
+    session.send("9\r");
+    session.read_until("Model number", LONG);
+    session.send("2\r");
+    assert_eq!(session.wait(), Some(0));
+    assert_eq!(saved_model(home.path()).as_deref(), Some("second:3b"));
+    // The second time, Enter keeps the choice. A name also works.
+    for (answer, expected) in [("\r", "second:3b"), ("third:7b\r", "third:7b")] {
+        let mut session = setup_in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
+        let shown = session.read_until("Enter keeps second:3b", LONG);
+        assert!(shown.contains("second:3b  (current)"), "{shown:?}");
+        session.send(answer);
+        assert_eq!(session.wait(), Some(0));
+        assert_eq!(saved_model(home.path()).as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn setup_with_a_model_or_without_a_terminal_does_not_ask() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = ollama(&["first:1b", "second:3b"]);
+    let given = &["--endpoint", &endpoint, "--model", "second:3b", "setup"];
+    let mut session = setup_in_terminal(home.path(), given);
+    let shown = session.read_until("runner:", LONG);
+    assert!(!shown.contains("Model number"), "{shown:?}");
+    assert_eq!(session.wait(), Some(0));
+    let output = gico(home.path(), &["--endpoint", &endpoint, "setup"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(saved_model(home.path()).as_deref(), Some("second:3b"));
+}
+
+#[test]
+fn setup_without_any_model_says_how_to_get_one() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = ollama(&[]);
+    let mut session = setup_in_terminal(home.path(), &["--endpoint", &endpoint, "setup"]);
+    let shown = session.read_until("ollama pull", LONG);
+    assert!(shown.contains("No model is installed"), "{shown:?}");
+    assert_eq!(session.wait(), Some(2));
+    assert_eq!(saved_model(home.path()), None);
+}
+
+/// The README starts with `gico --backend llamacpp models`, before any model
+/// name is known.
+#[test]
+fn a_provider_without_a_model_can_be_listed_and_set_up() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = ollama(&["local.gguf"]);
+    let server = ["--backend", "llamacpp", "--endpoint", &endpoint];
+    let output = gico(home.path(), &[&server[..], &["models"]].concat());
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "local.gguf\n");
+    for request in ["setup", "publish the site"] {
+        let output = gico(home.path(), &[&server[..], &[request]].concat());
+        assert_eq!(output.status.code(), Some(2), "{request}");
+        let error = text(&output.stderr);
+        assert!(error.contains("No model is set"), "{request}: {error}");
+        assert!(error.contains("--model"), "{request}: {error}");
+    }
+    let mut session = setup_in_terminal(home.path(), &[&server[..], &["setup"]].concat());
+    session.read_until("Model number", LONG);
+    session.send("1\r");
+    assert_eq!(session.wait(), Some(0));
+    assert_eq!(saved_model(home.path()).as_deref(), Some("local.gguf"));
 }

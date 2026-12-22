@@ -20,7 +20,7 @@ pub fn safe_multiline(text: &str) -> String {
     safe
 }
 
-pub(crate) fn safe_inline(text: &str) -> String {
+pub fn safe_inline(text: &str) -> String {
     safe_multiline(text).replace('\n', "\\n")
 }
 
