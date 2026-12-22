@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use gico::config::Config;
 use gico::context::{ContextEngine, EngineConfig, RawScan};
 use gico::harness::pipeline::{self, Candidate, Dispatch, Preparation};
@@ -17,6 +17,8 @@ use gico::harness::{Harness, InterruptGuard, OpKind, OpOutcome};
 use gico::llm::{Backend, LlmClient};
 use gico::verify::{self, Report, Verdict};
 use gico::{interact, ui};
+
+mod args;
 
 #[derive(Parser)]
 #[command(
@@ -186,8 +188,14 @@ gico() {
 }
 "#;
 
+fn parse_command_line() -> Result<Cli, clap::Error> {
+    let command = Cli::command();
+    let arguments = args::arrange(&command, std::env::args_os().collect())?;
+    Cli::from_arg_matches(&command.try_get_matches_from(arguments)?)
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = parse_command_line().unwrap_or_else(|error| error.exit());
     if matches!(cli.command, Some(Cmd::NavigationComplete)) {
         if let Ok(cwd) = std::env::current_dir() {
             gico::context::registry::remember(&cwd);
