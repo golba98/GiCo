@@ -122,7 +122,10 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Validate a command against the current directory.
+    /// Check a command against the current directory without running it.
+    ///
+    /// Exit codes: 0 valid or warning, 3 confirm (a typed yes is needed to run
+    /// it), 1 blocked.
     Verify {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
@@ -456,8 +459,9 @@ fn main() -> ExitCode {
             let report = verify::verify(&cmd, &cwd, &scan.entries);
             print_report(&report);
             match report.verdict() {
+                Verdict::Valid | Verdict::Warning => ExitCode::SUCCESS,
+                Verdict::Confirm => ExitCode::from(3),
                 Verdict::Blocked => ExitCode::from(1),
-                _ => ExitCode::SUCCESS,
             }
         }
         None => {
@@ -518,11 +522,13 @@ fn print_report(report: &Report) {
     match report.verdict() {
         Verdict::Valid => println!("verdict: valid"),
         Verdict::Warning => println!("verdict: warning"),
+        Verdict::Confirm => println!("verdict: confirm"),
         Verdict::Blocked => println!("verdict: blocked"),
     }
     for i in &report.issues {
         let tag = match i.severity {
             verify::Severity::Error => "ERROR",
+            verify::Severity::Confirm => "CONFIRM",
             verify::Severity::Warning => "WARN",
             verify::Severity::Info => "INFO",
         };
@@ -930,14 +936,15 @@ fn interact_request(
         if interact::write_raw_block(&suggestion).is_err() {
             return 2;
         }
-        let action = match interact::read_action() {
+        let needs_yes = candidate.report.verdict() == Verdict::Confirm;
+        let action = match interact::read_action(needs_yes) {
             Ok(Some(action)) => action,
             Ok(None) => continue,
             Err(_) if cancel.is_cancelled() => return 130,
             Err(error) => return io_error("read terminal approval", error),
         };
         match action {
-            interact::Action::Run => {
+            interact::Action::Run | interact::Action::Confirm => {
                 if candidate.report.verdict() == Verdict::Blocked
                     || rejected_runs.iter().any(|rejected| {
                         rejected.command == candidate.command && rejected.same_evidence(&candidate)
@@ -952,29 +959,40 @@ fn interact_request(
                         Some("Enter cannot run a blocked command. Use e edit or r refine.".into());
                     continue;
                 }
+                let mut answer = candidate.command.clone();
+                if needs_yes {
+                    answer.clear();
+                    if action == interact::Action::Confirm {
+                        match interact::read_line(&style.marker("  type yes to run › "), "y") {
+                            Ok(Some(text)) => answer = text.trim().to_owned(),
+                            Ok(None) => {}
+                            Err(error) => return io_error("read terminal approval", error),
+                        }
+                    }
+                    if answer != "yes" {
+                        candidate.note =
+                            Some("Not run. Press y, then type the full word yes.".into());
+                        continue;
+                    }
+                }
                 raw = match scan(generator.engine, &raw.environment.cwd, harness) {
                     Ok(raw) => raw,
                     Err(error) => return io_error("refresh verification evidence", error),
                 };
-                let approved = match pipeline::authorize(
-                    harness,
-                    &raw,
-                    request,
-                    &candidate,
-                    Some(&candidate.command),
-                ) {
-                    Ok(approved) => approved,
-                    Err(error) => {
-                        candidate.report.issues.push(verify::Issue {
-                            severity: verify::Severity::Error,
-                            message: error,
-                            suggestion: Some(
-                                "edit or refine the command to verify it again".into(),
-                            ),
-                        });
-                        continue;
-                    }
-                };
+                let approved =
+                    match pipeline::authorize(harness, &raw, request, &candidate, Some(&answer)) {
+                        Ok(approved) => approved,
+                        Err(error) => {
+                            candidate.report.issues.push(verify::Issue {
+                                severity: verify::Severity::Error,
+                                message: error,
+                                suggestion: Some(
+                                    "edit or refine the command to verify it again".into(),
+                                ),
+                            });
+                            continue;
+                        }
+                    };
                 drop(raw_guard);
                 if approved.is_navigation() && generator.cli.cd_hook_dir.is_none() {
                     println!(

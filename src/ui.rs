@@ -31,6 +31,7 @@ pub const DEFAULT_WIDTH: usize = 80;
 const MARGIN: &str = "  ";
 const BULLET: &str = "• ";
 const ACTIONS: [&str; 4] = ["↵ run", "r refine", "e edit", "c cancel"];
+const CONFIRM_ACTIONS: [&str; 4] = ["y type yes to run", "r refine", "e edit", "c cancel"];
 const ACTION_SEPARATOR: &str = " · ";
 
 #[derive(Debug, Clone, Copy)]
@@ -249,10 +250,10 @@ impl Layout {
     }
 
     fn controls(&mut self, verdict: Verdict, style: &Style) {
-        let actions = if verdict == Verdict::Blocked {
-            &ACTIONS[1..]
-        } else {
-            &ACTIONS
+        let actions = match verdict {
+            Verdict::Blocked => &ACTIONS[1..],
+            Verdict::Confirm => &CONFIRM_ACTIONS[..],
+            Verdict::Warning | Verdict::Valid => &ACTIONS[..],
         };
         let pad = " ".repeat(self.indent);
         let capacity = self.width - self.indent;
@@ -311,7 +312,15 @@ fn suggestion(
                 }
             }
         }
-        Verdict::Warning => {
+        Verdict::Confirm | Verdict::Warning => {
+            for issue in report.confirmations() {
+                layout.note(&format!("confirm: {}", issue.message), |text| {
+                    style.error(text)
+                });
+                if let Some(suggestion) = &issue.suggestion {
+                    layout.note(&format!("suggestion: {suggestion}"), |text| style.dim(text));
+                }
+            }
             for issue in report.warnings() {
                 layout.note(&format!("warning: {}", issue.message), |text| {
                     style.warn(text)

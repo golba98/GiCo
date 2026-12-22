@@ -241,3 +241,21 @@ fn redirected_preview_contains_diagnostics_without_terminal_actions() {
     assert!(!preview.contains('\x1b'));
     assert!(!preview.contains('\r'));
 }
+
+#[test]
+fn confirm_explains_why_and_does_not_offer_enter() {
+    let r = report(
+        "git reset --hard",
+        vec![Issue {
+            severity: Severity::Confirm,
+            message: "discards changes that are not committed".into(),
+            suggestion: Some("check 'git status' first".into()),
+        }],
+    );
+    assert_eq!(r.verdict(), Verdict::Confirm);
+    let s = ui::render_suggestion("git reset --hard", &r, 80, &Style::plain(), None);
+    assert!(!s.contains("↵ run"), "{s}");
+    assert!(s.contains("y type yes to run"), "{s}");
+    assert!(s.contains("confirm: discards changes"), "{s}");
+    assert!(s.contains("suggestion: check 'git status'"), "{s}");
+}
