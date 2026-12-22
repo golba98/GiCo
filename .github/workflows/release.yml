@@ -36,9 +36,9 @@ jobs:
           rustup default stable
           sudo apt-get update
           sudo apt-get install --yes musl-tools
-      - name: Tests
-        run: cargo test --locked --no-fail-fast
       # Linked statically, so the program does not depend on the distribution.
+      - name: Tests
+        run: cargo test --locked --no-fail-fast --target "$TARGET"
       - name: Build
         run: cargo build --locked --release --target "$TARGET" --bin gico
       - name: Pack
