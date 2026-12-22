@@ -268,13 +268,13 @@ const ONLY_HERE: &[(Project, &str, Expected)] = &[
     (Cargo, "list files in this directory", Shortcut("Get-ChildItem -Force")),
     (Cargo, "git status", Shortcut("git status")),
     (Cargo, "show the last 5 commits", Shortcut("git log --oneline -5")),
-    (Cargo, "find rust files", Shortcut(r"Get-ChildItem -Recurse -File -Include '*.rs' | Where-Object FullName -notmatch '\\(node_modules|\.git)\\' | ForEach-Object FullName")),
+    (Cargo, "find rust files", Shortcut("Get-ChildItem -LiteralPath '.' -Recurse -Force -File -Filter '*.rs' | ForEach-Object FullName")),
     (Cargo, "how much disk space is left", Shortcut("Get-PSDrive -PSProvider FileSystem")),
     (Cargo, "what's using port 3000", Shortcut("Get-NetTCPConnection -LocalPort 3000 | Select-Object LocalAddress, LocalPort, State, OwningProcess, @{ n = 'Program'; e = { (Get-Process -Id $_.OwningProcess).ProcessName } }")),
     (Cargo, "install ripgrep", Shortcut("winget install BurntSushi.ripgrep.MSVC")),
     (Cargo, "install node and npm", Shortcut("winget install OpenJS.NodeJS")),
     (Cargo, "show running processes", Shortcut("Get-Process | Sort-Object CPU -Descending | Select-Object -First 15")),
-    (Cargo, "show the 5 largest files", Shortcut("Get-ChildItem -LiteralPath . -Recurse -File -Force | Sort-Object Length -Descending | Select-Object -First 5 Length, FullName | Format-Table -AutoSize -Wrap")),
+    (Cargo, "show the 5 largest files", Shortcut("Get-ChildItem -LiteralPath '.' -Recurse -File -Force | Sort-Object Length -Descending | Select-Object -First 5 Length, FullName | Format-Table -AutoSize -Wrap")),
     (Cargo, "show the second line of report.md", Shortcut("Get-Content -LiteralPath report.md -Encoding UTF8 | Select-Object -Index 1")),
     (Cargo, "show the last 5 errors", Shortcut("Get-WinEvent -FilterHashtable @{ LogName = 'System', 'Application'; Level = 1, 2 } -MaxEvents 5 | Format-Table TimeCreated, ProviderName, Message -Wrap")),
     (Npm, "run the tests", Shortcut("npm test")),
@@ -408,6 +408,8 @@ impl World {
             ] {
                 support::make_program(&path, tool);
             }
+            // The real npm is a script here.
+            std::fs::rename(path.join("npm.exe"), path.join("npm.cmd")).unwrap();
             // PowerShell has its own answer to these names.
             for tool in [
                 "cat", "cp", "curl", "ls", "mv", "ps", "rm", "sleep", "sort", "tail",

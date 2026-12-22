@@ -371,7 +371,7 @@ fn commands_from_gico_itself_can_run_with_enter() {
             "Get-PSDrive -PSProvider FileSystem",
             "Get-NetTCPConnection -LocalPort 3000 | Select-Object LocalAddress, LocalPort, State, OwningProcess, @{ n = 'Program'; e = { (Get-Process -Id $_.OwningProcess).ProcessName } }",
             "Get-Process | Sort-Object CPU -Descending | Select-Object -First 15",
-            "Get-ChildItem -LiteralPath . -Recurse -File -Force | Sort-Object Length -Descending | Select-Object -First 5 Length, FullName | Format-Table -AutoSize -Wrap",
+            "Get-ChildItem -LiteralPath '.' -Recurse -File -Force | Sort-Object Length -Descending | Select-Object -First 5 Length, FullName | Format-Table -AutoSize -Wrap",
             "Get-WinEvent -FilterHashtable @{ LogName = 'System', 'Application'; Level = 1, 2 } -MaxEvents 5 | Format-Table TimeCreated, ProviderName, Message -Wrap",
             "npm test",
             "npm run build",

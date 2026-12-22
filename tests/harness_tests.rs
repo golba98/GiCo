@@ -170,8 +170,11 @@ fn navigate_dir_tests_serial() {
     assert!(plan::plan(&raw, req).unwrap().command.is_empty());
     std::fs::create_dir(&target).unwrap();
     // Rebuilt from its parts, so that Windows has only one kind of slash.
-    let shown: std::path::PathBuf = target.components().collect();
-    let expected = format!("cd '{}'", shown.display());
+    let go_to = |path: &Path| {
+        let path: std::path::PathBuf = path.components().collect();
+        format!("cd '{}'", path.display())
+    };
+    let expected = go_to(&target);
     assert_eq!(plan::plan(&raw, req).unwrap().command, expected);
     std::fs::create_dir(fake_home.join("4-IT PIXEL FORGER")).unwrap();
     assert!(plan::plan(&raw, req).unwrap().command.is_empty());
@@ -182,7 +185,7 @@ fn navigate_dir_tests_serial() {
     std::fs::create_dir_all(&other).unwrap();
     for request in ["go to It pixel gen cpp", "go to it puixel gen cpp"] {
         let planned = plan::plan(&raw, request).unwrap();
-        assert_eq!(planned.command, format!("cd '{}'", sibling.display()));
+        assert_eq!(planned.command, go_to(&sibling));
     }
     assert!(plan::plan(&raw, "go to it pixel gen")
         .unwrap()
@@ -198,7 +201,7 @@ fn navigate_dir_tests_serial() {
         plan::plan(&raw, "go to luanr dash javascript")
             .unwrap()
             .command,
-        format!("cd '{}'", unrelated.display())
+        go_to(&unrelated)
     );
 
     // 2. unresolvable request explains instead of inventing a path
