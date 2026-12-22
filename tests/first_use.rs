@@ -239,6 +239,110 @@ fn setup_without_any_model_says_how_to_get_one() {
     assert_eq!(saved_model(home.path()), None);
 }
 
+/// The request GiCo understood, from the prompt that `--dry-run` prints.
+fn request_of(home: &Path, arguments: &[&str]) -> String {
+    let output = gico(home, arguments);
+    let shown = text(&output.stderr);
+    let line = shown.lines().find_map(|line| line.strip_prefix("User: "));
+    let line = line.unwrap_or_else(|| panic!("{arguments:?}: {output:?}"));
+    serde_json::from_str(line).unwrap()
+}
+
+#[test]
+fn options_work_before_and_after_the_request() {
+    let home = tempfile::tempdir().unwrap();
+    for (arguments, request) in [
+        (&["--dry-run", "list files"][..], "list files"),
+        (&["list files", "--dry-run"], "list files"),
+        (&["list", "files", "--dry-run"], "list files"),
+        (&["list", "--dry-run", "files"], "list files"),
+        (
+            &["list files", "--budget", "500", "--dry-run"],
+            "list files",
+        ),
+        (&["list files", "--budget=500", "--dry-run"], "list files"),
+        // Options that are not GiCo's belong to the request.
+        (&["explain", "ls", "-la", "--dry-run"], "explain ls -la"),
+        (
+            &["explain", "tar", "--help", "--dry-run"],
+            "explain tar --help",
+        ),
+        // After `--` nothing is an option.
+        (&["--dry-run", "--", "list", "--json"], "list --json"),
+        (
+            &["--dry-run", "--", "--version of node"],
+            "--version of node",
+        ),
+        (
+            &["--dry-run", "run this", "--", "--port", "3000", "--json"],
+            "run this -- --port 3000 --json",
+        ),
+        (&["run this", "--dry-run", "--", "-v"], "run this -- -v"),
+        // A subcommand word that starts a sentence.
+        (
+            &["status", "of", "my", "repo", "--dry-run"],
+            "status of my repo",
+        ),
+        (
+            &["--dry-run", "status", "of", "my", "repo"],
+            "status of my repo",
+        ),
+        (&["--dry-run", "setup", "my", "printer"], "setup my printer"),
+        (
+            &["--dry-run", "context", "of", "main.rs"],
+            "context of main.rs",
+        ),
+        (&["--dry-run", "alias", "ls", "to", "ll"], "alias ls to ll"),
+        (
+            &["--dry-run", "auth", "login", "is", "broken"],
+            "auth login is broken",
+        ),
+        (
+            &["--dry-run", "help", "me", "find", "big", "files"],
+            "help me find big files",
+        ),
+        (&["--dry-run", "models", "for", "sale"], "models for sale"),
+        (&["--dry-run", "--", "status"], "status"),
+    ] {
+        assert_eq!(request_of(home.path(), arguments), request, "{arguments:?}");
+    }
+}
+
+#[test]
+fn subcommands_still_work_with_options_in_any_place() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = ollama(&["first:1b"]);
+    for arguments in [
+        &["--endpoint", &endpoint, "--model", "first:1b", "status"][..],
+        &["status", "--endpoint", &endpoint, "--model", "first:1b"],
+    ] {
+        let output = gico(home.path(), arguments);
+        assert!(text(&output.stdout).contains("model: first:1b"));
+        assert_eq!(output.status.code(), Some(0), "{arguments:?}");
+    }
+    let output = gico(home.path(), &["context", "--json"]);
+    assert!(text(&output.stdout).starts_with('{'));
+    // `verify` takes everything after it literally.
+    let output = gico(home.path(), &["verify", "ls", "--json", "of", "--debug"]);
+    assert!(text(&output.stdout).contains("command: ls --json of --debug"));
+    let output = gico(home.path(), &["help", "verify"]);
+    assert!(text(&output.stdout).contains("Usage: gico verify"));
+    // Mistakes are explained and not sent to a model.
+    for (arguments, expected) in [
+        (&["--dryrun", "list files"][..], "--dryrun"),
+        (&["auth", "logni"], "logni"),
+        (&["auth"], "Usage: gico auth"),
+        (&["alias"], "<NAME>"),
+        (&["setup", "--zhs"], "--zhs"),
+        (&["list files", "--budget", "many"], "many"),
+        (&["list files", "--model"], "--model"),
+    ] {
+        let output = gico(home.path(), arguments);
+        assert!(text(&output.stderr).contains(expected), "{output:?}");
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+    }
+}
+
 /// The README starts with `gico --backend llamacpp models`, before any model
 /// name is known.
 #[test]
