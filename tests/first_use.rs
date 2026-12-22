@@ -413,6 +413,31 @@ printf 'verify-status=%s\n' "$?""#,
     assert_eq!(std::fs::read_dir(start).unwrap().count(), 0);
 }
 
+#[test]
+fn completions_exist_for_three_shells() {
+    let home = tempfile::tempdir().unwrap();
+    for shell in ["bash", "zsh", "fish"] {
+        let output = gico(home.path(), &["completions", shell]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let script = text(&output.stdout);
+        for word in ["setup", "remove-bash", "dry-run", "proposal-json"] {
+            assert!(script.contains(word), "{shell}: {word}");
+        }
+        for word in ["navigation-complete", "cd-hook-dir"] {
+            assert!(!script.contains(word), "{shell}: {word}");
+        }
+        // Let the shell itself check the script, if it is installed.
+        let file = home.path().join(shell);
+        std::fs::write(&file, &script).unwrap();
+        if let Ok(checked) = Command::new(shell).arg("-n").arg(&file).output() {
+            assert!(checked.status.success(), "{checked:?}");
+        }
+    }
+    let output = gico(home.path(), &["completions", "tcsh"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("bash, zsh, fish"));
+}
+
 /// The README starts with `gico --backend llamacpp models`, before any model
 /// name is known.
 #[test]

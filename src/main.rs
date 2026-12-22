@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use gico::config::Config;
 use gico::context::{ContextEngine, EngineConfig, RawScan};
 use gico::harness::pipeline::{self, Candidate, Dispatch, Preparation};
@@ -160,8 +160,17 @@ enum Cmd {
     InitZsh,
     /// Print the opt-in bash integration snippet (eval "$(gico init-bash)").
     InitBash,
+    /// Print tab completions for a shell.
+    Completions { shell: Completion },
     #[command(hide = true)]
     NavigationComplete,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Completion {
+    Bash,
+    Zsh,
+    Fish,
 }
 
 #[derive(Subcommand)]
@@ -268,6 +277,27 @@ fn main() -> ExitCode {
         }
         Some(Cmd::InitBash) => {
             print!("{}", hook_snippet(Shell::Bash));
+            return ExitCode::SUCCESS;
+        }
+        Some(Cmd::Completions { shell }) => {
+            use clap_complete::{generate, shells};
+            // The Bash generator offers hidden commands and options too. In Zsh
+            // the free text of a request would hide the options of a subcommand.
+            let all = Cli::command();
+            let options = all
+                .get_arguments()
+                .filter(|a| !a.is_hide_set() && !a.is_positional());
+            let commands = all.get_subcommands().filter(|c| !c.is_hide_set());
+            let mut command = clap::Command::new("gico")
+                .version(env!("CARGO_PKG_VERSION"))
+                .args(options.cloned())
+                .subcommands(commands.cloned());
+            let out = &mut std::io::stdout();
+            match shell {
+                Completion::Bash => generate(shells::Bash, &mut command, "gico", out),
+                Completion::Zsh => generate(shells::Zsh, &mut command, "gico", out),
+                Completion::Fish => generate(shells::Fish, &mut command, "gico", out),
+            }
             return ExitCode::SUCCESS;
         }
         Some(Cmd::Setup {
@@ -381,7 +411,7 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Some(Cmd::InitZsh | Cmd::InitBash) => {
+        Some(Cmd::InitZsh | Cmd::InitBash | Cmd::Completions { .. }) => {
             unreachable!("handled before config")
         }
         Some(Cmd::Alias { name }) => {
