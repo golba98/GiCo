@@ -11,17 +11,36 @@ pub(super) struct Observer {
     expectation: Readiness,
     next: Instant,
     seen_process: bool,
+    /// The window manager answered at least once.
+    seen_windows: bool,
     result: Option<String>,
 }
 
+const WMCTRL: &str = "/usr/bin/wmctrl";
+
+/// Windows can only be listed with `wmctrl` and X11. Under Wayland it sees some
+/// programs and not others, so its answer means nothing there.
+fn can_see_windows() -> bool {
+    let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    set("DISPLAY")
+        && !set("WAYLAND_DISPLAY")
+        && std::env::var_os("XDG_SESSION_TYPE").is_none_or(|kind| kind != "wayland")
+        && Path::new(WMCTRL).exists()
+}
+
 impl Observer {
-    pub(super) fn new(expectation: Readiness) -> Self {
-        Self {
+    /// None if this desktop gives no way to check.
+    pub(super) fn new(expectation: Readiness) -> Option<Self> {
+        if matches!(expectation, Readiness::Window(_)) && !can_see_windows() {
+            return None;
+        }
+        Some(Self {
             expectation,
             next: Instant::now(),
             seen_process: false,
+            seen_windows: false,
             result: None,
-        }
+        })
     }
 
     pub(super) fn check(&mut self, group: libc::pid_t) {
@@ -44,21 +63,23 @@ impl Observer {
                     })
                     .collect::<Vec<_>>();
                 self.seen_process |= !candidates.is_empty();
-                if candidates.is_empty() || std::env::var_os("DISPLAY").is_none() {
+                if candidates.is_empty() {
                     return;
                 }
                 let windows = std::process::Command::new("/usr/bin/timeout")
-                    .args(["0.4", "/usr/bin/wmctrl", "-lp"])
+                    .args(["0.4", WMCTRL, "-lp"])
                     .env_remove("OPENAI_API_KEY")
-                    .output();
-                if windows.is_ok_and(|out| {
-                    out.status.success()
-                        && String::from_utf8_lossy(&out.stdout).lines().any(|l| {
-                            l.split_whitespace()
-                                .nth(2)
-                                .and_then(|s| s.parse::<u32>().ok())
-                                .is_some_and(|pid| candidates.contains(&pid))
-                        })
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success());
+                self.seen_windows |= windows.is_some();
+                if windows.is_some_and(|out| {
+                    String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+                        l.split_whitespace()
+                            .nth(2)
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .is_some_and(|pid| candidates.contains(&pid))
+                    })
                 }) {
                     self.ready("GUI window opened".into());
                 }
@@ -76,13 +97,14 @@ impl Observer {
         self.result = Some(result);
     }
 
-    pub(super) fn finish(self) -> (bool, String) {
+    pub(super) fn finish(self) -> Option<(bool, String)> {
+        let window = matches!(self.expectation, Readiness::Window(_));
         match self.result {
-            Some(result) => (true, result),
-            None if matches!(self.expectation, Readiness::Window(_)) && self.seen_process => {
-                (false, "process started, window unverified".into())
-            }
-            None => (false, "requested application readiness unverified".into()),
+            Some(result) => Some((true, result)),
+            None if window && self.seen_process => self
+                .seen_windows
+                .then(|| (false, "process started, window unverified".into())),
+            None => Some((false, "requested application readiness unverified".into())),
         }
     }
 }

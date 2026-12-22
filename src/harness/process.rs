@@ -596,7 +596,7 @@ pub(super) fn exec_process(
     let start = Instant::now();
     let mut suspended = Duration::ZERO;
     let mut reaped = false;
-    let mut observer = readiness.map(super::readiness::Observer::new);
+    let mut observer = readiness.and_then(super::readiness::Observer::new);
     let result = (|| {
         if let Some(pipe) = child.stderr.take() {
             stderr.read_from(pipe.into())?;
@@ -687,7 +687,7 @@ pub(super) fn exec_process(
             stderr.preview(),
             stderr.bytes.omitted_bytes(),
         );
-        outcome.readiness = observer.map(super::readiness::Observer::finish);
+        outcome.readiness = observer.and_then(super::readiness::Observer::finish);
         // A program that was killed could not put the terminal back in order.
         if let Some(terminal) = terminal.as_mut() {
             let abnormal = outcome.killed || outcome.exit_code.is_some_and(|code| code > 128);
