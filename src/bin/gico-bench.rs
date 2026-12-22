@@ -19,6 +19,8 @@
 
 #[path = "gico-bench/comparison.rs"]
 mod comparison;
+#[path = "gico-bench/powershell.rs"]
+mod powershell;
 
 use std::path::Path;
 use std::time::Instant;
@@ -57,8 +59,9 @@ struct Args {
     /// Comma-separated category filter (e.g. "cmake,cpp").
     #[arg(long)]
     category: Option<String>,
-    /// Select the original 107 cases, the holdout set, or all cases.
-    #[arg(long, default_value = "all", value_parser = ["all", "legacy", "holdout"])]
+    /// Select the original 107 cases, the holdout set, or all cases. The
+    /// PowerShell cases are separate and ask every installed model.
+    #[arg(long, default_value = "all", value_parser = ["all", "legacy", "holdout", "powershell"])]
     suite: String,
     /// Only run cases whose name contains this substring.
     #[arg(long)]
@@ -1785,7 +1788,7 @@ fn main() {
     if let Some(value) = args.backend {
         cfg.select_backend(&value);
     }
-    if let Some(value) = args.model {
+    if let Some(value) = args.model.clone() {
         cfg.model = value;
     }
     if let Some(value) = args.endpoint {
@@ -1793,6 +1796,9 @@ fn main() {
     }
     if let Some(value) = args.budget {
         cfg.budget_tokens = value;
+    }
+    if args.suite == "powershell" {
+        return powershell::run(&cfg, args.model, args.verbose);
     }
     if let Some(manifest) = args.manifest {
         let binary = args.binary.unwrap_or_else(|| {
