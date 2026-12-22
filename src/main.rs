@@ -366,21 +366,15 @@ fn main() -> ExitCode {
                     cfg.idle_seconds
                 );
             }
-            match client.list_models() {
-                Ok(models) if models.contains(&cfg.model) => (),
-                Ok(_) if client.backend == Backend::OpenAiResponses => {
+            let models = match client.list_models() {
+                Ok(models) => models,
+                Err(e) => return io_error("provider status", e),
+            };
+            if !models.contains(&cfg.model) {
+                if client.backend == Backend::OpenAiResponses {
                     return io_error("model access", format!("the OpenAI project does not list {}. Check the API project's model access or use gico --backend openai models.", cfg.model));
                 }
-                Ok(_) => {
-                    return io_error(
-                        "model missing",
-                        format!(
-                            "install {} on {} or select an installed model with --model",
-                            cfg.model, cfg.endpoint
-                        ),
-                    )
-                }
-                Err(e) => return io_error("provider status", e),
+                return io_error("model missing", client.not_installed(&cfg.model));
             }
             if client.backend == Backend::Ollama {
                 let details = match client.details() {
@@ -433,7 +427,6 @@ fn main() -> ExitCode {
         }
         Some(Cmd::Models) => {
             let backend_s = &cfg.backend;
-            let endpoint = &cfg.endpoint;
             let Some(_backend) = Backend::parse(backend_s) else {
                 eprintln!("gico: unknown backend '{backend_s}' (use ollama or llamacpp)");
                 return ExitCode::from(2);
@@ -446,10 +439,7 @@ fn main() -> ExitCode {
                     }
                     ExitCode::SUCCESS
                 }
-                Err(e) => {
-                    eprintln!("gico: could not list models from {endpoint} ({e})");
-                    ExitCode::from(2)
-                }
+                Err(e) => io_error("list models", e),
             }
         }
         Some(Cmd::Verify { command }) => {

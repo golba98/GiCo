@@ -166,7 +166,7 @@ impl LlmClient {
                     }
                 } => Err(LlmError("inference cancelled".into())),
                 result = self.complete_async(prompt,format) => result,
-                () = tokio::time::sleep(deadline) => Err(LlmError("inference deadline exceeded".into())),
+                () = tokio::time::sleep(deadline) => Err(self.too_slow()),
             }
         })
     }
@@ -192,6 +192,55 @@ impl LlmClient {
             body["think"] = false.into();
         }
         body
+    }
+
+    fn server(&self) -> &'static str {
+        match self.backend {
+            Backend::Ollama => "Ollama",
+            Backend::OpenAiCompatible => "The llama.cpp server",
+            Backend::OpenAiResponses => "OpenAI",
+        }
+    }
+
+    /// Why a request got no answer, and what to do about it.
+    fn no_answer(&self, error: &reqwest::Error) -> LlmError {
+        let (server, endpoint) = (self.server(), &self.endpoint);
+        // A connection that cannot be made can also end with a timeout.
+        if error.is_connect() {
+            let advice = match self.backend {
+                Backend::Ollama => "is not running at {}. Start it with: ollama serve",
+                Backend::OpenAiCompatible => {
+                    "is not running at {}. Start it with: llama-server -m MODEL.gguf"
+                }
+                Backend::OpenAiResponses => "cannot be reached at {}. Check the network connection",
+            };
+            LlmError(format!("{server} {}", advice.replace("{}", endpoint)))
+        } else if error.is_timeout() {
+            self.too_slow()
+        } else {
+            LlmError(format!("{server} at {endpoint} gave no answer: {error}"))
+        }
+    }
+
+    pub(crate) fn too_slow(&self) -> LlmError {
+        LlmError(format!(
+            "{} at {} did not answer in time. The model may still be loading: try again, or use a smaller model with --model",
+            self.server(),
+            self.endpoint
+        ))
+    }
+
+    /// The configured model is not on the server.
+    pub fn not_installed(&self, model: &str) -> LlmError {
+        LlmError(match self.backend {
+            Backend::Ollama => format!(
+                "The model {model} is not installed. Install it with: ollama pull {model}, or choose another one with: gico setup"
+            ),
+            _ => format!(
+                "The server at {} does not offer the model {model}. See: gico models",
+                self.endpoint
+            ),
+        })
     }
 
     pub fn details(&self) -> Result<serde_json::Value, LlmError> {
@@ -227,7 +276,7 @@ impl LlmClient {
                 .send()
                 .await
                 .and_then(reqwest::Response::error_for_status)
-                .map_err(|e| LlmError(format!("Ollama service unavailable: {e}")))?;
+                .map_err(|e| self.no_answer(&e))?;
             let json: serde_json::Value =
                 serde_json::from_slice(&response_body(resp, 262144).await?)
                     .map_err(|e| LlmError(format!("bad residency response: {e}")))?;
@@ -252,7 +301,7 @@ impl LlmClient {
                 .json(&self.ollama_body(&self.model))
                 .send()
                 .await
-                .map_err(|e| LlmError(format!("Ollama preload failed: {e}")))?;
+                .map_err(|e| self.no_answer(&e))?;
             let status = resp.status();
             let bytes = response_body(resp, 65536).await?;
             if !status.is_success() {
@@ -299,14 +348,12 @@ impl LlmClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| LlmError(format!("ollama request failed: {e}")))?;
+            .map_err(|e| self.no_answer(&e))?;
         let status = resp.status();
         if !status.is_success() {
             let t = response_body(resp, 4_096).await.unwrap_or_default();
             if status == reqwest::StatusCode::NOT_FOUND {
-                return Err(LlmError(format!(
-                    "model {model} unavailable; inspect gico models and gico status"
-                )));
+                return Err(self.not_installed(model));
             }
             return Err(LlmError(format!(
                 "ollama HTTP {status}: {}",
@@ -352,7 +399,7 @@ impl LlmClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| LlmError(format!("llama.cpp request failed: {e}")))?;
+            .map_err(|e| self.no_answer(&e))?;
         let status = resp.status();
         if !status.is_success() {
             let t = response_body(resp, 4_096).await.unwrap_or_default();
@@ -396,7 +443,7 @@ impl LlmClient {
             .timeout(std::time::Duration::from_secs(8))
             .send()
             .await
-            .map_err(|_| LlmError("could not reach the model list endpoint".into()))?;
+            .map_err(|e| self.no_answer(&e))?;
         if !response.status().is_success() {
             return Err(if self.backend == Backend::OpenAiResponses {
                 crate::responses::status_error(response.status(), false)
