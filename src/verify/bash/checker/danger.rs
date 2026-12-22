@@ -6,8 +6,8 @@ use super::{Checker, Origin, Stdin, Target};
 use crate::platform;
 use crate::verify::bash::lexer::{unknown, Part, Word};
 use crate::verify::bash::programs::{
-    find_starts, has, is_device, is_home, is_system_dir, is_system_file, normalize, options,
-    CONFIRM_WORDS, FIND_FILTERS, REBUILDABLE,
+    find_starts, has, home, is_device, is_system_dir, is_system_file, normalize, options, reaches,
+    real_path, CONFIRM_WORDS, FIND_FILTERS, REBUILDABLE,
 };
 use crate::verify::Severity;
 
@@ -52,6 +52,26 @@ fn moved<'a>(args: &'a [Word], operands: &[&'a Word]) -> Vec<&'a Word> {
 }
 
 impl Checker<'_> {
+    /// The path without symlinks. Nothing changes while a command is checked,
+    /// so each one is looked up once.
+    fn real(&self, path: &Path) -> Option<PathBuf> {
+        let mut known = self.real.borrow_mut();
+        if let Some(real) = known.get(path) {
+            return real.clone();
+        }
+        let real = real_path(path);
+        known.insert(path.to_owned(), real.clone());
+        real
+    }
+
+    /// The home folder, or anything above it.
+    fn is_home(&self, path: &Path) -> bool {
+        home().is_some_and(|home| {
+            reaches(path, &normalize(&home))
+                || self.real(&home).is_some_and(|home| reaches(path, &home))
+        })
+    }
+
     /// Classify what a recursive or bulk operation on `word` would reach.
     pub(super) fn target(&self, word: &Word) -> Target {
         const PATTERN: char = '\u{1}';
@@ -98,25 +118,25 @@ impl Checker<'_> {
         // Removing a symlink itself is harmless; going through it is not.
         let follows = !whole || matches!(names.last(), Some(&"" | &"." | &".."));
         let real = if follows {
-            path.canonicalize().ok()
+            self.real(&path)
         } else {
             path.parent()
-                .and_then(|dir| dir.canonicalize().ok())
+                .and_then(|dir| self.real(dir))
                 .zip(path.file_name())
                 .map(|(dir, name)| dir.join(name))
         };
         let places: Vec<PathBuf> = std::iter::once(normalize(&path)).chain(real).collect();
         if places
             .iter()
-            .any(|p| is_system_dir(p) || everything && is_home(p))
+            .any(|p| is_system_dir(p) || everything && self.is_home(p))
         {
             return Target::Protected;
         }
         let here: Vec<PathBuf> = std::iter::once(&self.start)
             .chain(&self.scope.cwd)
-            .flat_map(|dir| std::iter::once(normalize(dir)).chain(dir.canonicalize().ok()))
+            .flat_map(|dir| std::iter::once(normalize(dir)).chain(self.real(dir)))
             .collect();
-        if everything && places.iter().any(|p| here.iter().any(|h| h.starts_with(p))) {
+        if everything && places.iter().any(|p| here.iter().any(|h| reaches(p, h))) {
             return Target::Working;
         }
         let rebuildable = places.iter().all(|p| {
@@ -149,7 +169,7 @@ impl Checker<'_> {
                     }
                 }
             }
-            "chmod" | "chown" | "chgrp" if has(&flags, 'R', "--recursive") => {
+            "chmod" | "chown" | "chgrp" | "chflags" if has(&flags, 'R', "--recursive") => {
                 for word in operands {
                     if self.target(word) == Target::Protected {
                         self.block(
@@ -273,7 +293,7 @@ impl Checker<'_> {
     }
 
     /// Tools that wipe whole disks or files.
-    fn erase(&mut self, name: &str, operands: &[&Word]) {
+    pub(super) fn erase(&mut self, name: &str, operands: &[&Word]) {
         for word in operands {
             let text = word.text();
             if text.starts_with("/dev/") || self.path(word).is_some_and(|p| is_device(&p)) {

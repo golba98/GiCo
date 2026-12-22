@@ -1,8 +1,12 @@
 //! What GiCo knows about programs, their options and paths.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-pub(super) use crate::platform::{is_device, is_system_dir, is_system_file, normalize};
+pub(super) use crate::platform::{
+    is_device, is_same_place, is_system_dir, is_system_file, normalize, place_key, reaches,
+    real_path,
+};
+use crate::platform::{System, SYSTEM};
 
 use super::lexer::{is_env_assignment, Word};
 use super::parser::{parse, simple_commands, Node, Simple};
@@ -66,6 +70,20 @@ const WRAPPERS: &[(&str, &[&str], usize)] = &[
     ("watch", &["-n", "--interval"], 0),
     ("flock", &["-w", "-E", "--timeout"], 1),
     ("chroot", &[], 1),
+];
+
+/// The same for programs that only macOS has, or that work differently there.
+const MACOS_WRAPPERS: &[(&str, &[&str], usize)] = &[
+    ("caffeinate", &["-t", "-w"], 0),
+    ("arch", &["-arch", "-d", "-e"], 0),
+    ("xcrun", &["-sdk", "--sdk", "-toolchain", "--toolchain"], 0),
+    ("sandbox-exec", &["-f", "-n", "-p", "-D"], 0),
+    ("script", &["-t", "-T"], 1),
+    (
+        "xargs",
+        &["-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s"],
+        0,
+    ),
 ];
 
 /// Commands that destroy something other than a named file. Every word must
@@ -193,6 +211,12 @@ pub(super) fn usage(program: &str) -> Usage {
         "od" | "xxd" | "hexdump" => of(
             Inputs,
             &["-A", "-t", "-N", "-j", "-l", "-s", "-c", "-n"],
+            &[],
+            &[],
+        ),
+        "stat" if SYSTEM == System::MacOs => of(
+            Inputs,
+            &["-f", "-t", "-c", "--format", "--printf"],
             &[],
             &[],
         ),
@@ -374,6 +398,11 @@ pub(super) fn base_name(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
+/// The name GiCo knows a program by, without its folder.
+pub(super) fn program_name(program: &str) -> String {
+    crate::platform::program_name(base_name(program))
+}
+
 /// The command behind `sudo`, `env`, `nohup` and similar wrappers.
 #[derive(Default)]
 pub(super) struct Unwrapped {
@@ -387,8 +416,15 @@ pub(super) fn unwrap(words: &[Word]) -> Unwrapped {
     let mut found = Unwrapped::default();
     let mut words = words;
     while let Some(first) = words.first() {
-        let name = base_name(&first.text()).to_owned();
-        let Some((_, value_options, operands)) = WRAPPERS.iter().find(|(w, ..)| *w == name) else {
+        let name = program_name(&first.text());
+        let own = if SYSTEM == System::MacOs {
+            MACOS_WRAPPERS
+        } else {
+            &[]
+        };
+        let Some((_, value_options, operands)) =
+            own.iter().chain(WRAPPERS).find(|(w, ..)| *w == name)
+        else {
             break;
         };
         let mut i = 1;
@@ -443,7 +479,7 @@ pub(super) fn is_download(command: &Simple, depth: usize) -> bool {
     let words = unwrap(&command.words).words;
     words
         .first()
-        .is_some_and(|w| DOWNLOADERS.contains(&base_name(&w.text())))
+        .is_some_and(|w| DOWNLOADERS.contains(&program_name(&w.text()).as_str()))
         || command.words.iter().any(|w| downloads(w, depth))
 }
 
@@ -463,14 +499,6 @@ pub(super) fn nodes_download(nodes: &[Node], depth: usize) -> bool {
 
 pub(super) fn home() -> Option<PathBuf> {
     crate::platform::home().ok()
-}
-
-/// The home folder, or anything above it.
-pub(super) fn is_home(path: &Path) -> bool {
-    home().is_some_and(|home| {
-        normalize(&home).starts_with(path)
-            || home.canonicalize().is_ok_and(|home| home.starts_with(path))
-    })
 }
 
 pub(super) fn is_remote(text: &str) -> bool {
@@ -507,9 +535,21 @@ pub(super) const FIND_FILTERS: &[&str] = &[
 
 /// The folders `find` searches, and the tests and actions after them.
 pub(super) fn find_starts(args: &[Word]) -> (Vec<Word>, &[Word]) {
+    // `-E`, `-X`, `-d`, `-s` and `-x` exist on macOS, also in one word.
+    let letters = if SYSTEM == System::MacOs {
+        "HLPEXdsx"
+    } else {
+        "HLP"
+    };
     let options = args
         .iter()
-        .take_while(|w| matches!(w.text().as_str(), "-H" | "-L" | "-P"))
+        .take_while(|w| {
+            let text = w.text();
+            let one = text.len() == 2 || SYSTEM == System::MacOs && text.len() > 2;
+            one && text
+                .strip_prefix('-')
+                .is_some_and(|rest| rest.chars().all(|c| letters.contains(c)))
+        })
         .count();
     let args = &args[options..];
     let count = args

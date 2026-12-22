@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use super::{Checker, Origin, Stdin};
 use crate::verify::bash::lexer::{is_env_assignment, unknown, Word};
 use crate::verify::bash::programs::{
-    code_source, find_starts, has, home, is_remote, normalize, options, url_name, usage, Code,
-    Operands,
+    code_source, find_starts, has, home, is_remote, is_same_place, options, place_key, url_name,
+    usage, Code, Operands,
 };
 
 impl Checker<'_> {
@@ -180,7 +180,7 @@ impl Checker<'_> {
                 }
                 if name == "chmod" {
                     for path in self.paths(&operands) {
-                        self.executable.insert(normalize(&path));
+                        self.executable.insert(place_key(&path));
                     }
                 }
             }
@@ -325,7 +325,14 @@ impl Checker<'_> {
             let copies_folder = operands
                 .iter()
                 .any(|source| self.path(source).is_some_and(|path| path.is_dir()));
-            self.write(&into, !keeps, origin);
+            // `mv a.txt A.txt` only changes the name if the disk ignores case.
+            let renames = name == "mv"
+                && operands.iter().any(|source| {
+                    self.path(source)
+                        .zip(destination.as_ref())
+                        .is_some_and(|(from, to)| from != *to && is_same_place(&from, to))
+                });
+            self.write(&into, !keeps && !renames, origin);
             if let Some(path) = destination.filter(|_| copies_folder || network) {
                 self.create(&path, origin, true);
             }

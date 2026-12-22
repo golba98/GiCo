@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::lexer::{navigation_target, tokenize, Word};
 use super::parser::{parse, simple_commands};
-use super::programs::{base_name, unwrap, INTERPRETERS, SHELLS};
+use super::programs::{program_name, unwrap, INTERPRETERS, SHELLS};
 use super::{Issue, Severity};
 
 /// Each command in a line as plain text: its words without `sudo` and similar
@@ -54,7 +54,7 @@ pub(crate) fn pages_through_sudo(command: &str) -> bool {
         let Some((program, arguments)) = words.split_first() else {
             return false;
         };
-        let pages = match base_name(program) {
+        let pages = match program_name(program).as_str() {
             "systemctl" => arguments
                 .iter()
                 .find(|a| !a.starts_with('-'))
@@ -99,7 +99,7 @@ fn changes_something(words: &[String], written: &[String]) -> bool {
             .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(flag))
     };
     let any = |list: &[&str]| args.iter().any(|a| list.contains(&a.as_str()));
-    match base_name(program) {
+    match program_name(program).as_str() {
         "rm" | "rmdir" | "mv" | "cp" | "touch" | "chmod" | "chown" | "chgrp" | "kill" | "pkill"
         | "killall" | "dd" | "mkdir" | "install" | "ln" | "truncate" | "shred" | "reboot"
         | "shutdown" | "poweroff" => true,
@@ -361,14 +361,16 @@ pub(crate) fn intent_issues_at(
         };
     }
     if let [(words, _)] = &commands[..] {
-        let program = words.first().map_or("", |p| base_name(p));
+        let program = words.first().map(|p| program_name(p)).unwrap_or_default();
         if program == "cd" {
             return mismatch(
                 "irrelevant to the request: 'cd' does not build or run anything (and a subprocess cannot change your shell's directory)",
                 Some("use the detected build system instead"),
             );
         }
-        if words.len() == 1 && (SHELLS.contains(&program) || INTERPRETERS.contains(&program)) {
+        if words.len() == 1
+            && (SHELLS.contains(&program.as_str()) || INTERPRETERS.contains(&program.as_str()))
+        {
             return mismatch(
                 &format!(
                     "irrelevant to the request: '{program}' alone does not build or run anything"
@@ -380,7 +382,7 @@ pub(crate) fn intent_issues_at(
     let only = |list: &[&str], words: &[String]| {
         words
             .first()
-            .is_none_or(|program| list.contains(&base_name(program)))
+            .is_none_or(|program| list.contains(&program_name(program).as_str()))
     };
     if commands.iter().all(|(words, _)| only(LOOKS, words)) {
         return mismatch(
@@ -394,7 +396,7 @@ pub(crate) fn intent_issues_at(
             return false;
         };
         let sub = args.first().map(String::as_str);
-        match base_name(program) {
+        match program_name(program).as_str() {
             "cargo" | "go" | "dotnet" | "just" => sub == Some("run"),
             "make" => {
                 sub == Some("run")

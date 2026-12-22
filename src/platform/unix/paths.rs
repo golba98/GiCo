@@ -26,6 +26,8 @@ pub fn is_device(path: &Path) -> bool {
             && !["/dev/fd", "/dev/pts", "/dev/shm"]
                 .iter()
                 .any(|dir| path.starts_with(dir))
+            // A terminal window. Linux has these in /dev/pts.
+            && !(cfg!(target_os = "macos") && path.to_string_lossy().starts_with("/dev/ttys"))
     };
     let plain = normalize(path);
     if plain.starts_with("/dev") {

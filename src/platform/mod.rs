@@ -36,7 +36,10 @@ pub use system::{can_see_windows, group_members, listening_port, process_exists,
 // The API key
 pub use system::{delete_key, read_key, save_key};
 // The system itself
-pub use system::{is_device, is_system_dir, is_system_file, normalize, os_name, upgrade_packages};
+pub use system::{
+    is_device, is_same_place, is_system_dir, is_system_file, normalize, os_name, place_key,
+    program_name, reaches, real_path, upgrade_packages, SYSTEM,
+};
 
 /// How to run a command.
 pub struct Run<'a> {
@@ -53,6 +56,14 @@ pub enum ProcessState {
     Suspended,
     /// Ended, but its parent has not asked how.
     Ended,
+}
+
+/// The kind of system GiCo runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    Linux,
+    MacOs,
+    Windows,
 }
 
 /// What is known about the window of a command.

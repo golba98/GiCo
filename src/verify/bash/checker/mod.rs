@@ -4,7 +4,9 @@ mod arguments;
 mod command;
 mod danger;
 mod files;
+mod macos;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -70,6 +72,8 @@ pub(super) struct Checker<'a> {
     /// An earlier step may have created files GiCo cannot name.
     may_create: Option<Origin>,
     executable: HashSet<PathBuf>,
+    /// Paths without symlinks, or None if they cannot be resolved.
+    real: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
     functions: HashSet<String>,
     pub(super) issues: Vec<Issue>,
     /// Existing paths the command names, with their real location.
@@ -95,6 +99,7 @@ impl<'a> Checker<'a> {
             created: HashMap::new(),
             may_create: None,
             executable: HashSet::new(),
+            real: RefCell::default(),
             functions: HashSet::new(),
             issues: Vec::new(),
             seen: Vec::new(),

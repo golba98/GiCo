@@ -92,3 +92,28 @@ pub fn user_folder(home: &Path, label: &str) -> PathBuf {
         home.join(name)
     })
 }
+
+/// The name a program is known by.
+pub fn program_name(name: &str) -> String {
+    name.to_owned()
+}
+
+/// Do two paths name the same place?
+pub fn is_same_place(a: &Path, b: &Path) -> bool {
+    a == b
+}
+
+/// Is `path` the place `below`, or a folder above it?
+pub fn reaches(path: &Path, below: &Path) -> bool {
+    below.starts_with(path)
+}
+
+/// Under which name to remember a file that a command creates.
+pub fn place_key(path: &Path) -> PathBuf {
+    crate::platform::normalize(path)
+}
+
+/// The path without symlinks.
+pub fn real_path(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok()
+}

@@ -4,12 +4,15 @@ use std::path::Path;
 
 use super::{Checker, Created, Origin};
 use crate::verify::bash::lexer::Word;
-use crate::verify::bash::programs::{is_device, normalize};
+use crate::verify::bash::programs::{is_device, normalize, place_key};
 use crate::verify::Severity;
 
 impl Checker<'_> {
     pub(super) fn created_at(&self, path: &Path) -> Option<Created> {
-        let path = normalize(path);
+        if self.created.is_empty() {
+            return None;
+        }
+        let path = place_key(path);
         self.created.get(&path).copied().or_else(|| {
             path.ancestors()
                 .skip(1)
@@ -19,14 +22,14 @@ impl Checker<'_> {
 
     pub(super) fn create(&mut self, path: &Path, origin: Origin, tree: bool) {
         self.created
-            .insert(normalize(path), Created { origin, tree });
+            .insert(place_key(path), Created { origin, tree });
     }
 
     /// Create a folder and every missing folder above it.
     pub(super) fn create_dirs(&mut self, path: &Path, origin: Origin, tree: bool) {
         let path = normalize(path);
         for dir in path.ancestors().skip(1).filter(|dir| !dir.exists()) {
-            self.created.entry(dir.to_path_buf()).or_insert(Created {
+            self.created.entry(place_key(dir)).or_insert(Created {
                 origin,
                 tree: false,
             });

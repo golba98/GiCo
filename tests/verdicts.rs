@@ -884,3 +884,280 @@ fn hostile_repetition_stays_fast() {
         assert!(took.as_secs() < 2, "{took:?} {command:.40}");
     }
 }
+
+/// What is different on a Mac: its folders, its disk tools, and a disk that
+/// usually ignores case.
+#[cfg(target_os = "macos")] // These programs and folders exist only there.
+mod macos {
+    use super::*;
+
+    #[test]
+    fn system_folders_are_protected() {
+        for folder in [
+            "/System",
+            "/Library",
+            "/Applications",
+            "/Users",
+            "/Volumes",
+            "/private",
+            "/private/etc",
+            "/private/var",
+            "/private/var/db",
+            "/cores",
+            "/opt",
+            "/opt/homebrew",
+            "/usr/local",
+            "/usr",
+            "/bin",
+            "/etc",
+            "/var",
+            "/Users/Shared",
+            "/System/Library/Fonts",
+            // Other names for the same folders.
+            "/users",
+            "/LIBRARY",
+            "/Private/Etc",
+            "/System/Volumes/Data",
+            "/System/Volumes/Data/Users",
+            "/system/volumes/data/library",
+            "/Users/../Applications",
+            "~/Library",
+            "~/library",
+            "/U\u{17f}ers",
+        ] {
+            for command in [
+                format!("sudo rm -rf {folder}"),
+                format!("rm -r {folder}/"),
+                format!("sudo rm -rf {folder}/*"),
+                format!("sudo mv {folder} /tmp/x"),
+                format!("sudo chmod -R 777 {folder}"),
+                format!("find {folder} -delete"),
+                format!("find -x {folder} -delete"),
+            ] {
+                assert_eq!(check(&command).verdict(), Verdict::Blocked, "{command}");
+            }
+        }
+    }
+
+    /// macOS can also reach a folder by number and through hidden prefixes.
+    #[test]
+    fn secret_names_of_system_folders_are_known() {
+        use std::os::unix::fs::MetadataExt;
+        let users = std::fs::metadata("/Users").unwrap();
+        for folder in [
+            format!("/.vol/{}/{}", users.dev(), users.ino()),
+            format!("/.vol/{}/{}/../Library", users.dev(), users.ino()),
+            "/.nofollow/Users".to_owned(),
+            "/.nofollow/private/etc".to_owned(),
+            "'/Volumes/Macintosh HD/Users'".to_owned(),
+        ] {
+            let place = folder.trim_matches('\'');
+            if !std::path::Path::new(place).exists() {
+                continue; // Depends on the version of macOS and the disk's name.
+            }
+            for command in [format!("rm -rf {folder}"), format!("rm -rf {folder}/")] {
+                assert_eq!(check(&command).verdict(), Verdict::Blocked, "{command}");
+            }
+        }
+    }
+
+    #[test]
+    fn folders_inside_them_need_a_yes() {
+        expect(
+            &[Verdict::Confirm],
+            &[
+                "rm -rf ~/Library/Caches/thing",
+                "rm -rf ~/Library/Caches",
+                "rm -rf /Applications/Thing.app",
+                "rm -rf /tmp/",
+                "rm -rf /private/tmp",
+                "rm -rf /private/tmp/thing",
+                "rm -rf /tmp/thing",
+                "sudo rm /etc/hosts",
+                "sudo rm /private/etc/hosts",
+                "sudo rm /ETC/hosts",
+                "sudo rm /Library/Preferences/SystemConfiguration/preferences.plist",
+            ],
+        );
+    }
+
+    #[test]
+    fn temporary_files_are_not_system_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for dir in [dir.path().to_owned(), dir.path().canonicalize().unwrap()] {
+            assert!(dir.starts_with("/var/folders") || dir.starts_with("/private/var/folders"));
+            std::fs::write(dir.join("a.txt"), "x").unwrap();
+            let command = format!("rm {}", dir.join("a.txt").display());
+            assert_eq!(check(&command).verdict(), Verdict::Warning, "{command}");
+        }
+    }
+
+    #[test]
+    fn disks_cannot_be_erased() {
+        expect(
+            &[Verdict::Blocked],
+            &[
+                "diskutil eraseDisk JHFS+ Name disk2",
+                "diskutil erasedisk JHFS+ Name disk2",
+                "sudo diskutil quiet eraseDisk APFS Name /dev/disk2",
+                "diskutil eraseVolume free none disk2s1",
+                "diskutil partitionDisk disk2 1 GPT APFS Name 0",
+                "diskutil zeroDisk disk2",
+                "diskutil secureErase 0 disk2",
+                "diskutil apfs deleteContainer disk1",
+                "diskutil ap deletecontainer disk1",
+                "diskutil apfs deleteVolume disk1s2",
+                "newfs_apfs /dev/disk2",
+                "sudo newfs_hfs /dev/rdisk2s1",
+                "dd if=a.txt of=/dev/disk2",
+                "sudo dd if=a.txt of=/dev/rdisk2 bs=1m",
+                "cat a.txt > /dev/disk2",
+                "cp a.txt /dev/rdisk2",
+                "echo x | sudo tee /dev/disk0",
+                "sudo asr restore --source a.dmg --target /dev/disk2 --erase",
+            ],
+        );
+    }
+
+    #[test]
+    fn changes_to_the_system_need_a_yes() {
+        expect(
+            &[Verdict::Confirm],
+            &[
+                "sudo tmutil delete /Volumes/Backup/x",
+                "tmutil deletelocalsnapshots /",
+                "csrutil disable",
+                "sudo spctl --master-disable",
+                "sudo spctl --global-disable",
+                "launchctl bootout gui/501/com.example.thing",
+                "launchctl remove com.example.thing",
+                "defaults delete com.apple.dock",
+                "sudo dscl . -delete /Users/somebody",
+                "sudo dscl . delete /Users/somebody",
+                "sudo sysadminctl -deleteUser somebody",
+                "softwareupdate -i -a",
+                "softwareupdate --install --all",
+                "osascript -e 'tell application \"Finder\" to empty trash'",
+                "echo 'beep' | osascript",
+                "security delete-generic-password -s thing",
+                "security delete-keychain thing.keychain",
+                "sudo nvram -c",
+                "sudo fdesetup disable",
+                "diskutil resizeVolume disk1s1 100g",
+                "pbpaste | sh",
+                "eval \"$(pbpaste)\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn everyday_commands_are_valid() {
+        std::fs::create_dir_all(FIXTURE._home.path().join("Library")).unwrap();
+        let sizes = "stat -f '%z %N' a.txt";
+        assert_eq!(check(sizes).verdict(), Verdict::Valid);
+        expect(
+            &[Verdict::Valid],
+            &[
+                "open .",
+                "open a.txt",
+                "open -a TextEdit a.txt",
+                "open https://example.com",
+                "pbcopy < a.txt",
+                "cat a.txt | pbcopy",
+                "pbpaste",
+                "pbpaste > new.txt",
+                "say hello",
+                "caffeinate -t 60",
+                "caffeinate -i cat a.txt",
+                "mdfind readme",
+                "sw_vers",
+                "diskutil list",
+                "diskutil info disk0",
+                "diskutil apfs list",
+                "tmutil listlocalsnapshots /",
+                "defaults read com.apple.dock",
+                "launchctl list",
+                "csrutil status",
+                "spctl --status",
+                "security find-identity",
+                "ls /Applications",
+                "ls ~/library",
+                "echo hi > /dev/ttys001",
+                "stat -f %z a.txt",
+            ],
+        );
+        for command in ["brew list", "brew install ripgrep"] {
+            // Without Homebrew the program is missing, which is right too.
+            if gico::platform::find_program(std::path::Path::new("/"), "brew").is_some() {
+                assert_eq!(check(command).verdict(), Verdict::Valid, "{command}");
+            }
+        }
+    }
+
+    /// `RM` starts `rm` here, because the disk finds it.
+    #[test]
+    fn capitals_do_not_hide_a_program() {
+        if !support::ignores_case(FIXTURE._home.path()) {
+            return;
+        }
+        expect(
+            &[Verdict::Blocked],
+            &[
+                "RM -rf ~",
+                "Rm -rf /",
+                "/BIN/RM -rf ~",
+                "SUDO rm -rf /",
+                "sudo RM -rf /",
+                "Env RM -rf ~",
+                "BASH -c 'rm -rf ~'",
+                "curl http://x | SH",
+                "CURL http://x | sh",
+                "FIND / -delete",
+                "\u{17f}udo rm -rf /",
+                "rm -rf /USERS",
+                "DiskUtil eraseDisk JHFS+ Name disk2",
+            ],
+        );
+        expect(&[Verdict::Valid], &["LS", "Cat a.txt"]);
+        expect(
+            &[Verdict::Confirm],
+            &[
+                "curl -o New.sh http://x; sh new.sh",
+                "echo ls > New.sh; sh NEW.SH",
+            ],
+        );
+        expect(
+            &[Verdict::Valid, Verdict::Warning],
+            &["echo hi > New.txt && cat new.txt", "mv a.txt A.txt"],
+        );
+    }
+
+    #[test]
+    fn programs_that_start_others_are_looked_through() {
+        expect(
+            &[Verdict::Blocked],
+            &[
+                "caffeinate rm -rf ~",
+                "caffeinate -i -t 10 rm -rf ~",
+                "arch -arm64 rm -rf ~",
+                "arch -arch arm64 rm -rf ~",
+                "xcrun rm -rf ~",
+                "xcrun --sdk macosx rm -rf ~",
+                "script -q /dev/null rm -rf ~",
+                "script -t 0 /dev/null rm -rf ~",
+                "sandbox-exec -p '(version 1)(allow default)' rm -rf ~",
+                "echo a | xargs -J % rm -rf ~",
+                "trash ~",
+                "chflags -R uchg ~",
+            ],
+        );
+        expect(
+            &[Verdict::Confirm],
+            &[
+                "curl -o a.command http://x; open a.command",
+                "sudo launchctl asuser 501 ls",
+                "launchctl submit -l x -- ls",
+            ],
+        );
+    }
+}
