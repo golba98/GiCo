@@ -11,6 +11,10 @@ keywords = ["cli", "shell", "terminal", "ollama", "assistant"]
 categories = ["command-line-utilities"]
 exclude = ["/.github", "/evaluation"]
 
+[features]
+# Builds gico-bench, the benchmark for people who work on GiCo.
+bench = []
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
@@ -39,6 +43,7 @@ path = "src/main.rs"
 [[bin]]
 name = "gico-bench"
 path = "src/bin/gico-bench.rs"
+required-features = ["bench"]
 
 [profile.release]
 opt-level = 2
