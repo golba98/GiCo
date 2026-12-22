@@ -14,6 +14,7 @@ use gico::harness::{exec_shell, CancelToken, ExecOutcome};
 use gico::platform::{process_exists, InterruptGuard};
 use portable_pty::CommandBuilder;
 use support::{spawn_pty, PtySession};
+use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 
 const LONG: Duration = Duration::from_secs(30);
 
@@ -259,9 +260,15 @@ fn an_edited_command_is_checked_again() {
 /// from. Afterwards that PowerShell has its console back as it was.
 #[test]
 fn ctrl_c_ends_only_the_command() {
-    for shell in support::powershells() {
+    let shells = support::powershells();
+    let ways = shells
+        .iter()
+        .flat_map(|shell| [(shell, false), (shell, true)]);
+    for (shell, ignored) in ways {
+        // Programs such as Git Bash switch Ctrl+C off for all they start.
+        unsafe { SetConsoleCtrlHandler(None, i32::from(ignored)) };
         let dir = tempfile::tempdir().unwrap();
-        let mut cmd = CommandBuilder::new(&shell);
+        let mut cmd = CommandBuilder::new(shell);
         cmd.args(["-NoLogo", "-NoProfile", "-NoExit", "-Command"]);
         cmd.arg("function prompt { 'ready> ' }; $env:PATH = $env:GICO_BIN + ';' + $env:PATH");
         cmd.env(
@@ -274,6 +281,7 @@ fn ctrl_c_ends_only_the_command() {
             "cmd /c 'chcp 65001'; Write-Output waiting; Start-Sleep 60",
         );
         let mut session = spawn_pty(cmd);
+        unsafe { SetConsoleCtrlHandler(None, 0) };
         expect(&session, "ready> ");
         session.send("\"before $([Console]::OutputEncoding.CodePage).\"\r");
         let before = expect(&session, ".\r\n");

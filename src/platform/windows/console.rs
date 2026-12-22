@@ -40,6 +40,9 @@ pub struct InterruptGuard(());
 impl InterruptGuard {
     pub fn install() -> io::Result<Self> {
         INTERRUPTS.store(0, Ordering::SeqCst);
+        // The program that called GiCo may have switched Ctrl+C off, which GiCo
+        // and the command would inherit. Then nothing could stop the command.
+        unsafe { SetConsoleCtrlHandler(None, 0) };
         if unsafe { SetConsoleCtrlHandler(Some(handle_event), 1) } == 0 {
             return Err(io::Error::last_os_error());
         }
