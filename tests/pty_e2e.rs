@@ -1090,6 +1090,18 @@ fn pty_a_pager_gets_its_keys_and_leaves_a_normal_terminal() {
     session.wait();
 }
 
+/// The rest of a command gets time to clean up after its shell has ended.
+#[test]
+fn pty_programs_left_after_a_timeout_can_clean_up() {
+    let dir = fixture_dir();
+    let command = "sh -c 'trap \"sleep 1; echo tidy > done.txt; exit\" TERM; \
+         while :; do sleep 0.1; done' & sleep 30";
+    let mut session = approve(dir.path(), &["--exec-timeout", "1"], command);
+    assert_eq!(session.wait(), Some(124));
+    let done = std::fs::read_to_string(dir.path().join("done.txt"));
+    assert_eq!(done.unwrap_or_default(), "tidy\n");
+}
+
 #[test]
 fn pty_a_pager_can_be_suspended_and_resumed() {
     let dir = fixture_dir();
