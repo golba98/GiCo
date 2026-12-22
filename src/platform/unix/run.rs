@@ -19,6 +19,15 @@ mod group;
 
 use buffer::HeadTailBuffer;
 
+#[cfg(target_os = "linux")]
+use libc::ptsname_r;
+
+// The `libc` crate does not declare it for macOS.
+#[cfg(target_vendor = "apple")]
+extern "C" {
+    fn ptsname_r(fd: libc::c_int, buf: *mut libc::c_char, len: libc::size_t) -> libc::c_int;
+}
+
 /// The process group of a command: the command and what it started.
 pub type Group = libc::pid_t;
 
@@ -355,7 +364,7 @@ fn open_pty() -> io::Result<(OwnedFd, OwnedFd)> {
         syscall(libc::grantpt(ours.as_raw_fd()))?;
         syscall(libc::unlockpt(ours.as_raw_fd()))?;
         let mut name = [0; 128];
-        let error = libc::ptsname_r(ours.as_raw_fd(), name.as_mut_ptr(), name.len());
+        let error = ptsname_r(ours.as_raw_fd(), name.as_mut_ptr(), name.len());
         if error != 0 {
             return Err(io::Error::from_raw_os_error(error));
         }

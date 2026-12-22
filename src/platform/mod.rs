@@ -15,7 +15,7 @@ mod unix;
 mod system;
 
 #[cfg(target_os = "macos")]
-#[path = "macos.rs"]
+#[path = "macos/mod.rs"]
 mod system;
 
 // Folders
