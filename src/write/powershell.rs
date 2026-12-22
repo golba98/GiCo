@@ -95,7 +95,10 @@ pub fn program_for(argv: &[String], old: bool) -> String {
     let name = match name.strip_prefix("./") {
         Some(own) => own_program(own),
         // The old version may not run `npm.ps1`, which PowerShell would choose.
-        None if old && matches!(name.as_str(), "npm" | "npx" | "pnpm" | "yarn") => {
+        None if old
+            && matches!(name.as_str(), "npm" | "npx" | "pnpm" | "yarn")
+            && crate::context::env::on_path(&format!("{name}.cmd")) =>
+        {
             format!("{name}.cmd")
         }
         None => call(name),
