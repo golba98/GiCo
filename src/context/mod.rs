@@ -237,36 +237,23 @@ impl RawScan {
 /// (non-executable) response because there is nothing buildable here.
 /// Returns (title, detail) when applicable.
 pub fn informational_response(request: &str, scan: &RawScan) -> Option<(String, String)> {
-    let lower = request.to_lowercase();
-    if scan.project.is_some()
-        && (lower.contains("purpose")
-            || lower.contains("entrypoint")
-            || lower.contains("where does") && lower.contains("start"))
-    {
+    if scan.project.is_some() {
+        let asked = super::intent::project_question(request, &scan.environment.cwd)?;
         let evidence = registry::evidence(scan);
         let facts = &evidence["observations"];
-        if lower.contains("purpose") {
-            if let Some(purpose) = evidence["preferences"]["purpose"]
+        if asked == super::intent::ProjectQuestion::Purpose {
+            let purpose = evidence["preferences"]["purpose"]
                 .as_str()
-                .or(facts["purpose"].as_str())
-            {
-                return Some((purpose.to_owned(), String::new()));
-            }
-        } else if let Some(entries) = facts["entrypoints"].as_array() {
-            let paths = entries
-                .iter()
-                .take(8)
-                .filter_map(|e| e["path"].as_str())
-                .collect::<Vec<_>>();
-            if !paths.is_empty() {
-                return Some((paths.join(", "), "Project entrypoints".into()));
-            }
+                .or(facts["purpose"].as_str())?;
+            return Some((purpose.to_owned(), String::new()));
         }
-    }
-    if scan.project.is_some()
-        || super::intent::classify(request, scan) == super::intent::Intent::InspectProcess
-    {
-        return None;
+        let paths = facts["entrypoints"]
+            .as_array()?
+            .iter()
+            .take(8)
+            .filter_map(|e| e["path"].as_str())
+            .collect::<Vec<_>>();
+        return (!paths.is_empty()).then(|| (paths.join(", "), "Project entrypoints".into()));
     }
     if crate::query::Query::parse(request).is_some()
         || !matches!(
@@ -281,10 +268,11 @@ pub fn informational_response(request: &str, scan: &RawScan) -> Option<(String, 
         return None;
     }
     let words = relevance::words(request);
-    let intent = [
-        "compile", "build", "run", "test", "start", "make", "link", "execute", "launch",
-    ];
-    if !words.iter().any(|w| intent.contains(&w.as_str())) {
+    // "start the server" and "run the script" may mean something outside any project.
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "server" | "service" | "daemon" | "script"))
+    {
         return None;
     }
     let source_count = scan

@@ -304,7 +304,7 @@ fn detect_intent_mapping() {
     );
     assert_eq!(
         intent::classify_str("how do I install htop"),
-        Intent::InstallPackage
+        Intent::Explain
     );
     assert_eq!(intent::classify_str("florb the widget"), Intent::Ambiguous);
 }

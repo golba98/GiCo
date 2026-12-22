@@ -489,6 +489,30 @@ fn location_facts(path: &Path) -> LocationFacts {
     }
 }
 
+/// What a request may call the project in `root`: its aliases, its folder and
+/// the name in its manifest.
+pub(crate) fn project_names(root: &Path) -> Vec<String> {
+    let folder = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.trim_start_matches(|c: char| c.is_ascii_digit() || c == '-'));
+    let toml = |file: &str, table: &str| {
+        let manifest = super::cargo::manifest(&root.join(file))?;
+        Some(manifest.get(table)?.get("name")?.as_str()?.to_owned())
+    };
+    let npm = || {
+        let text = fs::read_text(&root.join("package.json"), 65536).ok()?;
+        let manifest: Value = serde_json::from_str(&text).ok()?;
+        Some(manifest["name"].as_str()?.to_owned())
+    };
+    let mut names = location_facts(root).aliases;
+    names.extend(folder.map(str::to_owned));
+    names.extend(toml("Cargo.toml", "package"));
+    names.extend(toml("pyproject.toml", "project"));
+    names.extend(npm());
+    names
+}
+
 fn choices(paths: &[PathBuf]) -> String {
     format!(
         "Which directory do you mean?{}",
@@ -522,22 +546,22 @@ pub fn choose_project(prompt: &str, answer: &str) -> Option<PathBuf> {
 
 pub fn project_for(cwd: &Path, request: &str) -> Result<Option<PathBuf>, String> {
     let requested = request.to_lowercase();
-    let intent = crate::intent::classify_str(request);
+    let intent = intent::classify_str(request);
     let project_task = matches!(
         intent,
-        crate::intent::Intent::Build
-            | crate::intent::Intent::Run
-            | crate::intent::Intent::BuildAndRun
-            | crate::intent::Intent::Test
-            | crate::intent::Intent::Clean
-    ) || requested.contains("entrypoint")
+        intent::Intent::Build
+            | intent::Intent::Run
+            | intent::Intent::BuildAndRun
+            | intent::Intent::Test
+            | intent::Intent::Clean
+    ) || intent::starts_project_work(request)
+        || requested.contains("entrypoint")
         || requested.contains("where does")
         || requested.contains(" gui")
         || requested.contains("project");
-    let nav = crate::intent::navigation_destination(request);
-    if nav.is_none()
+    let nav = intent == intent::Intent::NavigateDir;
+    if !nav
         && !project_task
-        && !previous_directory(request)
         && !["that one", "that project", "previous project"]
             .iter()
             .any(|q| requested.contains(q))
@@ -563,7 +587,7 @@ pub fn project_for(cwd: &Path, request: &str) -> Result<Option<PathBuf>, String>
             .map(|(_, _, p)| Some(p.clone()))
             .ok_or("Which project do you mean?".into());
     }
-    if nav.is_some() || previous_directory(request) {
+    if nav {
         return resolve_directory(request, cwd).map(Some);
     }
     let words = directory_words(&requested).collect::<Vec<_>>();
@@ -623,6 +647,13 @@ pub fn project_for(cwd: &Path, request: &str) -> Result<Option<PathBuf>, String>
             Err(message) if message.starts_with("Which ") => return Err(message),
             Err(_) => {}
         }
+    }
+    // A file named in the request is relative to where the user is.
+    let names_a_file_here = crate::constraints::requested_files(request)
+        .iter()
+        .any(|file| cwd.join(file).is_file());
+    if intent == intent::Intent::Ambiguous && names_a_file_here {
+        return Ok(None);
     }
     Ok(ancestor_project(cwd))
 }

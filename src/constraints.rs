@@ -14,7 +14,10 @@ pub fn requested_files(request: &str) -> Vec<String> {
                     .extension()
                     .and_then(|e| e.to_str())
                     .is_some_and(|ext| {
-                        !ext.is_empty() && ext.len() <= 10 && ext.chars().all(char::is_alphanumeric)
+                        ext.len() <= 10
+                            && ext.chars().all(char::is_alphanumeric)
+                            // "2.5" is a number, not a file.
+                            && ext.chars().any(char::is_alphabetic)
                     })
         })
         .collect()
@@ -36,12 +39,6 @@ pub fn shortcut_fits(raw: &RawScan, intent: Intent, request: &str, command: &str
     let lower = request.to_ascii_lowercase();
     let words = lower.split_whitespace().collect::<Vec<_>>();
     match intent {
-        Intent::GitStatus => !words.iter().any(|w| {
-            matches!(
-                *w,
-                "commit" | "pull" | "push" | "remotes" | "branches" | "checkout" | "switch"
-            )
-        }),
         Intent::Build | Intent::BuildAndRun | Intent::Test | Intent::Run | Intent::Clean => {
             if words.contains(&"release") && !command.to_ascii_lowercase().contains("release") {
                 return false;

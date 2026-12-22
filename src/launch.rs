@@ -67,7 +67,7 @@ impl<'a> Request<'a> {
                 .map(|pair| pair[1].clone())
         });
         Self {
-            action: intent::classify(request, raw),
+            action: intent::classify(text, raw),
             role,
             profile,
             named_profile,
@@ -420,9 +420,48 @@ pub fn resolve(raw: &RawScan, request: &Request<'_>) -> Resolution {
     }
 }
 
+/// What a request may call the programs this project can start.
+pub(crate) fn target_names(raw: &RawScan) -> Vec<String> {
+    let root = &raw.environment.cwd;
+    let system = raw.project.as_ref().and_then(|p| p.build_system.as_deref());
+    match system {
+        Some("Cargo") => cargo::binaries(raw)
+            .into_iter()
+            .flat_map(|bin| [bin.name, bin.package])
+            .collect(),
+        Some("CMake") => {
+            use crate::context::cmake::{target_kinds, TargetKind};
+            target_kinds(root)
+                .into_iter()
+                .filter(|t| !matches!(t.kind, TargetKind::Library | TargetKind::Test))
+                .map(|t| t.name)
+                .collect()
+        }
+        _ => {
+            let any = Request {
+                action: Intent::Run,
+                role: Role::Unspecified,
+                profile: None,
+                arguments: Vec::new(),
+                named_profile: None,
+                text: "",
+            };
+            crate::launch_adapters::capabilities(raw, &any, system)
+                .unwrap_or_default()
+                .iter()
+                .flat_map(|launch| launch.label.split('/'))
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+}
+
 pub(crate) fn semantic_options(raw: &RawScan, text: &str) -> Vec<Launch> {
     let mut request = Request::parse(text, raw);
-    if request.action != Intent::Ambiguous || crate::query::Query::parse(text).is_some() {
+    if request.action != Intent::Ambiguous
+        || !intent::may_launch(text)
+        || crate::query::Query::parse(text).is_some()
+    {
         return Vec::new();
     }
     request.action = Intent::Run;

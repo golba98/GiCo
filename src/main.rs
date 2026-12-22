@@ -800,7 +800,7 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
                 serde_json::json!({"kind":"proposal","cwd":workdir,"command":c.command,"argv":c.argv(),"verdict":c.report.verdict(),"issues":c.report.issues,"note":c.note})
             }
             Preparation::Information { title, detail } => {
-                serde_json::json!({"kind":"answer","text":format!("{title} {detail}")})
+                serde_json::json!({"kind":"answer","text":format!("{title} {detail}").trim_end()})
             }
             Preparation::Clarify(q) => serde_json::json!({"kind":"clarify","text":q}),
             Preparation::Failed(e) => serde_json::json!({"kind":"failed","text":e}),
@@ -869,6 +869,7 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
     };
     if cli.cd_hook_dir.is_none()
         && gico::intent::classify_str(request) == gico::intent::Intent::NavigateDir
+        && gico::verify::navigation_target(&candidate.command, workdir).is_some()
         && candidate.report.verdict() != Verdict::Blocked
     {
         println!("{}", ui::render_info_at_width(

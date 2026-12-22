@@ -129,17 +129,7 @@ fn no_request_can_crash_a_parser() {
         .scan(&project)
         .unwrap();
 
-    let reported = [
-        "¿qué usa el port 3000?",
-        "İİİİ install é",
-        "instalá install ñandú",
-    ];
-    let mut random = Random(0x9e37_79b9_7f4a_7c15);
-    let requests = reported
-        .into_iter()
-        .map(str::to_owned)
-        .chain(std::iter::repeat_with(|| random.request()).take(5_000));
-    for request in requests {
+    let check = |request: String| {
         let result = std::panic::catch_unwind(|| {
             intent::classify(&request, &raw);
             intent::classify_str(&request);
@@ -159,6 +149,25 @@ fn no_request_can_crash_a_parser() {
             verify::intent_issues(&request, "ls -la");
         });
         assert!(result.is_ok(), "this request crashed a parser: {request:?}");
+    };
+    for request in [
+        "¿qué usa el port 3000?",
+        "İİİİ install é",
+        "instalá install ñandú",
+    ] {
+        check(request.to_owned());
     }
-    assert_eq!(intent::port_number(reported[0]), Some(3000));
+    assert_eq!(intent::port_number("¿qué usa el port 3000?"), Some(3000));
+    // Fixed seeds: a failure can be repeated.
+    std::thread::scope(|scope| {
+        for seed in 1..=5 {
+            let check = &check;
+            scope.spawn(move || {
+                let mut random = Random(0x9e37_79b9_7f4a_7c15 ^ seed);
+                for _ in 0..1_000 {
+                    check(random.request());
+                }
+            });
+        }
+    });
 }
