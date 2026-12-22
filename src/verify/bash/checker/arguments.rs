@@ -117,6 +117,17 @@ impl Checker<'_> {
                 continue;
             }
             after_flag = true;
+            if name == "jq" && matches!(text.as_str(), "--arg" | "--argjson") {
+                i += 2; // A name and its value.
+                continue;
+            }
+            if name == "jq" && matches!(text.as_str(), "--slurpfile" | "--rawfile") {
+                if let Some(file) = args.get(i + 1) {
+                    self.require(file, true);
+                }
+                i += 2;
+                continue;
+            }
             let (flag, attached) = match text.split_once('=') {
                 Some((flag, _)) if text.starts_with("--") => {
                     (flag.to_owned(), word.strip_prefix(&format!("{flag}=")))

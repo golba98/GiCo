@@ -737,6 +737,25 @@ fn mv_with_the_destination_first_is_checked_too() {
     );
 }
 
+#[test]
+fn the_values_of_jq_are_not_files() {
+    expect(
+        &[Verdict::Valid],
+        &[
+            "jq -r --arg key name '.[$key]' -- package.json",
+            "jq --argjson n 1 '.[$n]' package.json",
+            "jq --slurpfile other package.json '.' package.json",
+        ],
+    );
+    expect(
+        &[Verdict::Blocked],
+        &[
+            "jq --arg key name '.[$key]' missing.json",
+            "jq --slurpfile other missing.json '.' package.json",
+        ],
+    );
+}
+
 /// The number of processors has another command on each system.
 #[test]
 fn the_number_of_processors_can_be_asked() {
