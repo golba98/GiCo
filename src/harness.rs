@@ -452,6 +452,8 @@ impl Harness {
 pub enum ApprovalPolicy {
     /// Ask the user for every execution (GiCo's only default mode).
     Ask,
+    /// Ask, and require the typed word `yes` (destructive or uncheckable commands).
+    TypeYes,
     /// Never execute — display only.
     Never,
 }
@@ -463,6 +465,7 @@ impl ApprovalPolicy {
         match self {
             ApprovalPolicy::Never => false,
             ApprovalPolicy::Ask => approved == Some(command),
+            ApprovalPolicy::TypeYes => approved == Some("yes"),
         }
     }
 }
@@ -487,6 +490,11 @@ mod tests {
         assert!(!ApprovalPolicy::Ask.permits(Some("ls"), "ls -la"));
         assert!(!ApprovalPolicy::Ask.permits(None, "ls"));
         assert!(!ApprovalPolicy::Never.permits(Some("ls"), "ls"));
+        assert!(!ApprovalPolicy::Never.permits(Some("yes"), "ls"));
+        assert!(ApprovalPolicy::TypeYes.permits(Some("yes"), "ls"));
+        for answer in [None, Some("ls"), Some("y"), Some(""), Some("YES")] {
+            assert!(!ApprovalPolicy::TypeYes.permits(answer, "ls"));
+        }
     }
 
     #[test]

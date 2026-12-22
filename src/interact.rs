@@ -13,19 +13,25 @@ use crate::ui::{self, display_width};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Run,
+    /// Start typing `yes`, for commands that Enter alone must not run.
+    Confirm,
     Refine,
     Edit,
     Cancel,
 }
 
 /// Pure mapping from a key event to an action. Enter runs (the caller guards
-/// blocked commands); r refines; e edits; c, Escape and Ctrl+C cancel.
+/// blocked commands); y starts the typed confirmation; r refines; e edits; c,
+/// Escape and Ctrl+C cancel.
 pub fn map_key(k: KeyEvent) -> Option<Action> {
     if k.kind == KeyEventKind::Release {
         return None;
     }
     match (k.code, k.modifiers) {
         (KeyCode::Enter, _) => Some(Action::Run),
+        (KeyCode::Char('y'), KeyModifiers::NONE) | (KeyCode::Char('Y'), KeyModifiers::SHIFT) => {
+            Some(Action::Confirm)
+        }
         (KeyCode::Char('r'), KeyModifiers::NONE) | (KeyCode::Char('R'), KeyModifiers::SHIFT) => {
             Some(Action::Refine)
         }
@@ -56,12 +62,13 @@ impl Drop for RawMode {
     }
 }
 
-/// Read one key press. Returns None for unmapped keys.
-pub fn read_action() -> io::Result<Option<Action>> {
+/// Read one key press, ignoring keys without a meaning. `y` only counts when
+/// the command needs a typed confirmation.
+pub fn read_action(confirm: bool) -> io::Result<Option<Action>> {
     loop {
         let ev = event::read()?;
         if let event::Event::Key(k) = ev {
-            if let Some(a) = map_key(k) {
+            if let Some(a) = map_key(k).filter(|a| confirm || *a != Action::Confirm) {
                 return Ok(Some(a));
             }
         }

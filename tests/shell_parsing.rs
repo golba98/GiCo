@@ -180,20 +180,25 @@ fn redirect_input_missing_is_blocked_output_parent_missing_is_blocked() {
 }
 
 #[test]
-fn unsupported_syntax_is_blocked_not_silently_allowed() {
+fn unsupported_syntax_needs_confirmation_and_is_never_silently_allowed() {
     let tmp = tempfile::tempdir().unwrap();
     // heredoc
     assert_eq!(
         check(tmp.path(), "cat <<EOF\nhi\nEOF").verdict(),
-        Verdict::Blocked
+        Verdict::Confirm
     );
     // unterminated quote
     assert_eq!(
         check(tmp.path(), "echo \"never closed").verdict(),
-        Verdict::Blocked
+        Verdict::Confirm
     );
     // unbalanced parens
-    assert_eq!(check(tmp.path(), "(echo hi").verdict(), Verdict::Blocked);
+    assert_eq!(check(tmp.path(), "(echo hi").verdict(), Verdict::Confirm);
+    // Escape codes could disguise the preview, so they stay blocked.
+    assert_eq!(
+        check(tmp.path(), "echo hi\x1b[2K").verdict(),
+        Verdict::Blocked
+    );
 }
 
 #[test]

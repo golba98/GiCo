@@ -204,6 +204,28 @@ fn pty_enter_cannot_execute_blocked_command() {
 }
 
 #[test]
+fn pty_confirm_runs_only_after_the_typed_word_yes() {
+    let dir = fixture_dir();
+    let ran = dir.path().join("ran.txt");
+    // GiCo does not read heredocs, so it cannot check this command.
+    let mut s = spawn_gico(dir.path(), "touch ran.txt; cat <<EOF");
+    let wait = Duration::from_secs(15);
+    let out = s.read_until("y type yes to run", wait);
+    assert!(out.contains("confirm: "), "output: {out:?}");
+    assert!(!out.contains("↵ run"), "Enter must not be offered: {out:?}");
+    for attempt in ["\r", "y\r", "yes no\r", "yYES\r", "y\x1b"] {
+        s.send(attempt);
+        let out = s.read_until("type the full word yes", wait);
+        assert!(out.contains("Not run."), "{attempt:?}: {out:?}");
+        s.read_until("c cancel", wait);
+        assert!(!ran.exists(), "{attempt:?} ran the command");
+    }
+    s.send("yes\r");
+    assert_eq!(s.wait(), Some(0));
+    assert!(ran.exists());
+}
+
+#[test]
 fn pty_r_refine_and_e_edit_prompts_appear() {
     let dir = fixture_dir();
     let mut s = spawn_gico(dir.path(), "echo base");

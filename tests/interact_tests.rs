@@ -37,6 +37,14 @@ fn r_refine_e_edit_c_cancel() {
 }
 
 #[test]
+fn y_starts_the_typed_confirmation_and_never_runs() {
+    assert_eq!(
+        interact::map_key(key(KeyCode::Char('y'), KeyModifiers::NONE)),
+        Some(Action::Confirm)
+    );
+}
+
+#[test]
 fn escape_and_ctrl_c_cancel() {
     assert_eq!(
         interact::map_key(key(KeyCode::Esc, KeyModifiers::NONE)),

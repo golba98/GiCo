@@ -20,14 +20,17 @@ use crate::context::fs::{FileEntry, FileKind};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Severity {
     Error,
+    Confirm,
     Warning,
     Info,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Verdict {
     Valid,
     Warning,
+    /// Destructive, or not fully checkable: the user must type `yes`.
+    Confirm,
     Blocked,
 }
 
@@ -60,9 +63,17 @@ impl Report {
             .filter(|i| i.severity == Severity::Warning)
             .collect()
     }
+    pub fn confirmations(&self) -> Vec<&Issue> {
+        self.issues
+            .iter()
+            .filter(|i| i.severity == Severity::Confirm)
+            .collect()
+    }
     pub fn verdict(&self) -> Verdict {
         if self.has_errors() {
             Verdict::Blocked
+        } else if !self.confirmations().is_empty() {
+            Verdict::Confirm
         } else if !self.warnings().is_empty() {
             Verdict::Warning
         } else {
@@ -774,12 +785,27 @@ pub fn verify(command: &str, cwd: &Path, known: &[FileEntry]) -> Report {
         };
     }
 
+    if command
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        // Escape codes could make the preview show something else.
+        return Report {
+            command: command.to_owned(),
+            issues: vec![Issue {
+                severity: Severity::Error,
+                message: "cannot verify: it contains control characters".into(),
+                suggestion: None,
+            }],
+        };
+    }
+
     let toks = match lex(command) {
         Ok(t) => t,
         Err(e) => {
             issues.push(Issue {
-                severity: Severity::Error,
-                message: format!("cannot verify: {e}"),
+                severity: Severity::Confirm,
+                message: format!("GiCo cannot check this command: {e}"),
                 suggestion: Some("edit the command or cancel".into()),
             });
             return Report {
@@ -817,8 +843,8 @@ pub fn verify(command: &str, cwd: &Path, known: &[FileEntry]) -> Report {
         Ok(c) => c,
         Err(e) => {
             issues.push(Issue {
-                severity: Severity::Error,
-                message: format!("cannot verify: {e}"),
+                severity: Severity::Confirm,
+                message: format!("GiCo cannot check this command: {e}"),
                 suggestion: Some("edit the command or cancel".into()),
             });
             return Report {

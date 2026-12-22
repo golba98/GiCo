@@ -352,10 +352,14 @@ pub fn authorize(
         harness.record(OpKind::Approve, command, OpOutcome::Cancelled);
         return Err("cancelled".into());
     }
-    if candidate.report.verdict() == Verdict::Blocked
-        || candidate.cwd != *cwd
+    let policy = match candidate.report.verdict() {
+        Verdict::Blocked => ApprovalPolicy::Never,
+        Verdict::Confirm => ApprovalPolicy::TypeYes,
+        Verdict::Valid | Verdict::Warning => ApprovalPolicy::Ask,
+    };
+    if candidate.cwd != *cwd
         || fingerprint(cwd) != candidate.directory_identity
-        || !ApprovalPolicy::Ask.permits(answer, command)
+        || !policy.permits(answer, command)
     {
         harness.record(
             OpKind::Approve,
@@ -405,6 +409,11 @@ pub fn authorize(
         let message = verified.report.errors()[0].message.clone();
         harness.record(OpKind::Approve, command, outcome);
         return Err(message);
+    }
+    if verified.report.verdict() > candidate.report.verdict() {
+        let reason = "the command needs a stronger approval than when it was shown";
+        harness.record(OpKind::Approve, command, OpOutcome::Blocked(reason.into()));
+        return Err(reason.into());
     }
     let operation = match verify::navigation_target(command, cwd) {
         Some(target) => Operation::Navigate(target),
