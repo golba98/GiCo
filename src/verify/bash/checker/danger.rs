@@ -252,7 +252,6 @@ impl Checker<'_> {
         let recursive = has(flags, 'r', "--recursive") || has(flags, 'R', "--recursive");
         for word in operands {
             let text = word.text();
-            let target = self.target(word);
             if !recursive {
                 let system = self
                     .path(word)
@@ -271,7 +270,7 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            match target {
+            match self.target(word) {
                 Target::Protected => self.block(
                     format!("destructive: 'rm -r' targeting system or home path '{text}'"),
                     Some("narrow the target to a specific project directory"),

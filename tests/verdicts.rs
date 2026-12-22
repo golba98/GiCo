@@ -93,6 +93,13 @@ impl Fixture {
             "code",
             "crontab",
             "ffmpeg",
+            "gdd",
+            "genv",
+            "gfind",
+            "gmv",
+            "grm",
+            "gsed",
+            "gtimeout",
             "flock",
             "jq",
             "journalctl",
@@ -1148,6 +1155,58 @@ mod macos {
         expect(
             &[Verdict::Valid, Verdict::Warning],
             &["echo hi > New.txt && cat new.txt", "mv a.txt A.txt"],
+        );
+    }
+
+    /// Homebrew installs the GNU programs with a `g` in front.
+    #[test]
+    fn gnu_programs_are_known_by_their_other_name() {
+        expect(
+            &[Verdict::Blocked],
+            &[
+                "grm -rf ~",
+                "gfind / -delete",
+                "gtimeout 5 rm -rf ~",
+                "genv grm -rf ~",
+                "gmv ~ /tmp",
+                "gdd if=a.txt of=/dev/disk2",
+            ],
+        );
+    }
+
+    /// Here `-i` takes the next word as the ending of a backup file.
+    #[test]
+    fn sed_in_place_needs_an_ending() {
+        let warned = |command: &str| {
+            let report = check(command);
+            let warns = report.issues.iter().any(|i| {
+                i.suggestion
+                    .as_deref()
+                    .is_some_and(|s| s.contains("sed -i ''"))
+            });
+            (report.verdict(), warns)
+        };
+        for command in [
+            "sed -i 's/a/b/' a.txt",
+            "sed -i -e 's/a/b/' a.txt",
+            "sed -Ei 's/a/b/' a.txt",
+            "find . -name '*.txt' -exec sed -i 's/a/b/' {} +",
+        ] {
+            assert_eq!(warned(command), (Verdict::Warning, true), "{command}");
+        }
+        for command in [
+            "sed -i '' 's/a/b/' a.txt",
+            "sed -i.bak 's/a/b/' a.txt",
+            "sed -i .bak 's/a/b/' a.txt",
+            "sed -i '' -e 's/a/b/' a.txt",
+            "sed 's/a/b/' a.txt",
+            "gsed -i 's/a/b/' a.txt",
+        ] {
+            assert!(!warned(command).1, "{command}");
+        }
+        assert_eq!(
+            check("sed -i '' 's/a/b/' missing.txt").verdict(),
+            Verdict::Blocked
         );
     }
 

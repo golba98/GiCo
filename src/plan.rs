@@ -12,7 +12,12 @@ use crate::context::env;
 use crate::context::fs::{shell_quote, FileKind};
 use crate::context::RawScan;
 use crate::intent::{self, Intent};
+use crate::platform::{System, SYSTEM};
 use crate::runtime;
+
+/// Size and name of each file that `find` finds. The full path, because the
+/// `stat` of GNU, which may come first on `PATH`, has other options.
+pub(crate) const SIZES_ON_MACOS: &str = "-exec /usr/bin/stat -f '%z %N' {} +";
 
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -116,7 +121,13 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
             } else {
                 ""
             };
-            format!("find . -type f{filter} -printf '%s %p\\n' | sort -rn | head -n {limit}")
+            format!(
+                "find . -type f{filter} {} | sort -rn | head -n {limit}",
+                match SYSTEM {
+                    System::MacOs => SIZES_ON_MACOS,
+                    _ => "-printf '%s %p\\n'",
+                }
+            )
         }
         Intent::GitStatus if in_repository => "git status".into(),
         Intent::GitDiff if in_repository => "git diff".into(),
@@ -125,7 +136,9 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
         }
         Intent::InspectPort => {
             let port = intent::port_number(request)?;
-            if env::on_path("ss") {
+            if SYSTEM == System::MacOs {
+                format!("lsof -nP -iTCP:{port} -sTCP:LISTEN")
+            } else if env::on_path("ss") {
                 format!("ss -lntup 'sport = :{port}'")
             } else if env::on_path("lsof") {
                 format!("lsof -i :{port}")
@@ -137,16 +150,21 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
             if words.iter().any(|w| matches!(*w, "count" | "many")) {
                 "ps -e -o pid= | wc -l".into()
             } else {
-                "ps aux --sort=-%cpu | head -15".into()
+                match SYSTEM {
+                    System::MacOs => "ps aux -r | head -15",
+                    _ => "ps aux --sort=-%cpu | head -15",
+                }
+                .into()
             }
         }
         Intent::InstallPackage => {
             let packages = intent::package_name(request)?;
             // Prefer the distribution's native package manager.
-            let Some(manager) = ["dnf", "apt", "pacman", "zypper", "brew", "apk"]
-                .into_iter()
-                .find(|manager| env::on_path(manager))
-            else {
+            let managers: &[&str] = match SYSTEM {
+                System::MacOs => &["brew"],
+                _ => &["dnf", "apt", "pacman", "zypper", "brew", "apk"],
+            };
+            let Some(manager) = managers.iter().find(|manager| env::on_path(manager)) else {
                 return Some(Plan {
                     command: String::new(),
                     note: Some(format!(
@@ -157,6 +175,7 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
             install_command(manager, &packages)
         }
         Intent::DiskUsage if env::on_path("df") => "df -h".into(),
+        Intent::MemoryInfo if SYSTEM == System::MacOs => "memory_pressure -Q".into(),
         Intent::MemoryInfo if env::on_path("free") => "free -h".into(),
         Intent::NavigateDir => return navigate_plan(raw, request),
         _ => return None,

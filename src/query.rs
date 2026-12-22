@@ -1,6 +1,7 @@
 //! Small compositional grammar for common file queries. Every production consumes
 //! the whole request. Literals retain their spelling and are quoted on rendering.
 use crate::context::fs::shell_quote;
+use crate::platform::{System, SYSTEM};
 use regex_lite::{Captures, Regex};
 use std::{path::Path, sync::LazyLock};
 
@@ -588,6 +589,22 @@ impl Query {
                 limit,
                 unit,
             } => {
+                if SYSTEM == System::MacOs {
+                    if severity != "err" {
+                        return Err(
+                            "macOS does not mark messages as warnings. Ask for errors instead."
+                                .into(),
+                        );
+                    }
+                    let process = unit
+                        .as_ref()
+                        .map_or(String::new(), |unit| format!(" AND process == \"{unit}\""));
+                    // With its folder, because `log` is a command of Zsh. All
+                    // messages of a day would take minutes.
+                    return Ok(format!(
+                        "/usr/bin/log show --last 1h --style compact --predicate '(messageType == error OR messageType == fault){process}' | tail -n {limit}"
+                    ));
+                }
                 let mut command = format!("journalctl --no-pager -p {severity} -n {limit}");
                 if let Some(u) = unit {
                     command.push_str(&format!(" -u {}", shell_quote(u)));
@@ -604,6 +621,14 @@ impl Query {
             } => {
                 if !cwd.join(scope).is_dir() {
                     return Err(format!("Search directory does not exist: {scope}"));
+                }
+                if SYSTEM == System::MacOs {
+                    return Ok(format!(
+                        "find {} -type f {} | sort {} | head -n {limit}",
+                        path(scope),
+                        crate::plan::SIZES_ON_MACOS,
+                        if *largest { "-nr" } else { "-n" }
+                    ));
                 }
                 Ok(format!("find {} -type f -printf '%s %p\\0' | sort -z {} | head -z -n {limit} | tr '\\0' '\\n'",path(scope),if *largest{"-nr"}else{"-n"}))
             }
@@ -701,6 +726,8 @@ impl Query {
                             )
                         }
                     }
+                    // `sed` of macOS takes `--` for a file. A name never starts with a dash.
+                    Transform::Line(n) if SYSTEM == System::MacOs => format!("sed -n '{n}p' {f}"),
                     Transform::Line(n) => format!("sed -n '{n}p' -- {f}"),
                     Transform::Field { index, separator } => {
                         if *separator == '\t' {

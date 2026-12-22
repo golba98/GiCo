@@ -402,12 +402,17 @@ fn general_planners_use_installed_tools() {
     assert_eq!(p.command, "df -h");
 
     let p = plan_in(tmp.path(), "check memory usage").expect("plan");
-    assert_eq!(p.command, "free -h");
+    let expected = match gico::platform::SYSTEM {
+        gico::platform::System::MacOs => "memory_pressure -Q",
+        _ => "free -h",
+    };
+    assert_eq!(p.command, expected);
 
     let p = plan_in(tmp.path(), "install htop").expect("plan");
     assert!(p.command.ends_with("install htop"), "got: {}", p.command);
     assert!(
-        ["dnf", "apt", "pacman", "zypper", "apk"]
+        // macOS has none of its own. There it is Homebrew.
+        ["dnf", "apt", "pacman", "zypper", "apk", "brew"]
             .iter()
             .any(|pm| p.command.contains(pm)),
         "native package manager expected: {}",

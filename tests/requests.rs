@@ -105,14 +105,9 @@ const REQUESTS: &[(Project, &str, Expected)] = &[
     (Cargo, "list files in this directory", Shortcut("ls -la")),
     (Cargo, "git status", Shortcut("git status")),
     (Cargo, "show the last 5 commits", Shortcut("git log --oneline -5")),
-    (Cargo, "what's using port 3000", Shortcut("ss -lntup 'sport = :3000'")),
-    (Cargo, "install ripgrep", Shortcut("sudo apt install ripgrep")),
-    (Cargo, "install node and npm", Shortcut("sudo apt install node npm")),
     (Cargo, "find rust files", Shortcut("find . -type f -name '*.rs'")),
     (Cargo, "find header files", Shortcut("find . -type f \\( -name '*.h' -o -name '*.hh' -o -name '*.hpp' -o -name '*.hxx' \\) -not -path '*/node_modules/*' -not -path '*/.git/*'")),
-    (Cargo, "check memory usage", Shortcut("free -h")),
     (Cargo, "how much disk space is left", Shortcut("df -h")),
-    (Cargo, "show running processes", Shortcut("ps aux --sort=-%cpu | head -15")),
     // npm project.
     (Npm, "run the tests", Shortcut("npm test")),
     (Npm, "build this project", Shortcut("npm run build")),
@@ -151,6 +146,95 @@ const REQUESTS: &[(Project, &str, Expected)] = &[
     (Empty, "run the tests", Explains("No buildable project found.")),
 ];
 
+/// Only right on Linux.
+#[cfg(target_os = "linux")]
+const ONLY_HERE: &[(Project, &str, Expected)] = &[
+    (
+        Cargo,
+        "what's using port 3000",
+        Shortcut("ss -lntup 'sport = :3000'"),
+    ),
+    (
+        Cargo,
+        "install ripgrep",
+        Shortcut("sudo apt install ripgrep"),
+    ),
+    (
+        Cargo,
+        "install node and npm",
+        Shortcut("sudo apt install node npm"),
+    ),
+    (Cargo, "check memory usage", Shortcut("free -h")),
+    (
+        Cargo,
+        "show running processes",
+        Shortcut("ps aux --sort=-%cpu | head -15"),
+    ),
+];
+
+/// Only right on a Mac.
+#[cfg(target_os = "macos")]
+const ONLY_HERE: &[(Project, &str, Expected)] = &[
+    (Cargo, "what's using port 3000", Shortcut("lsof -nP -iTCP:3000 -sTCP:LISTEN")),
+    (Cargo, "install ripgrep", Shortcut("brew install ripgrep")),
+    (Cargo, "install node and npm", Shortcut("brew install node npm")),
+    (Cargo, "check memory usage", Shortcut("memory_pressure -Q")),
+    (Cargo, "show running processes", Shortcut("ps aux -r | head -15")),
+    (Cargo, "show the 5 largest files", Shortcut("find . -type f -exec /usr/bin/stat -f '%z %N' {} + | sort -nr | head -n 5")),
+    (Cargo, "show the second line of report.md", Shortcut("sed -n '2p' report.md")),
+    (Cargo, "show the last 5 errors", Shortcut("/usr/bin/log show --last 1h --style compact --predicate '(messageType == error OR messageType == fault)' | tail -n 5")),
+    (Cargo, "open the readme", Model("open README.md")),
+    (Cargo, "open this folder in finder", Model("open .")),
+    (Cargo, "open a.txt in textedit", Model("open -a TextEdit a.txt")),
+    (Cargo, "copy the report to the clipboard", Model("pbcopy < report.md")),
+    (Cargo, "paste the clipboard into notes.txt", Model("pbpaste > notes.txt")),
+    (Cargo, "replace foo with bar in a.txt", Model("sed -i '' 's/foo/bar/g' a.txt")),
+    (Cargo, "show the size of a.txt in bytes", Model("stat -f %z a.txt")),
+    (Cargo, "show the checksum of a.txt", Model("shasum -a 256 a.txt")),
+    (Cargo, "zip the src folder", Model("ditto -c -k src src.zip")),
+    (Cargo, "convert the readme to html", Model("textutil -convert html README.md")),
+    (Cargo, "use all cores to build", Model("cargo build -j $(sysctl -n hw.ncpu)")),
+    (Cargo, "kill the process on port 3000", Model("lsof -ti tcp:3000 | xargs kill")),
+    (Empty, "which version of macos is this", Model("sw_vers")),
+    (Empty, "is this an intel or an apple mac", Model("uname -m")),
+    (Empty, "say hello", Model("say hello")),
+    (Empty, "keep the mac awake for an hour", Model("caffeinate -t 3600")),
+    (Empty, "find files about taxes with spotlight", Model("mdfind taxes")),
+    (Empty, "list the disks", Model("diskutil list")),
+    (Empty, "show the battery level", Model("pmset -g batt")),
+    (Empty, "show my wifi network", Model("networksetup -getairportnetwork en0")),
+    (Empty, "show my ip address", Model("ipconfig getifaddr en0")),
+    (Empty, "show my homebrew packages", Model("brew list")),
+    (Empty, "update homebrew", Model("brew update")),
+    (Empty, "remove ripgrep", Model("brew uninstall ripgrep")),
+    (Empty, "start postgres in the background", Model("brew services start postgresql")),
+    (Empty, "show hidden files in finder", Model("defaults write com.apple.finder AppleShowAllFiles -bool true && killall Finder")),
+    (Empty, "make the dock hide itself", Model("defaults write com.apple.dock autohide -bool true && killall Dock")),
+    (Empty, "reset the dock", Model("defaults delete com.apple.dock && killall Dock")),
+    (Empty, "take a screenshot", Model("screencapture screen.png")),
+    (Empty, "list the running services", Model("launchctl list")),
+    (Empty, "clear the dns cache", Model("sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder")),
+    (Empty, "is there a software update", Model("softwareupdate --list")),
+    (Empty, "empty the trash", Model("osascript -e 'tell application \"Finder\" to empty trash'")),
+    (Empty, "quit safari", Model("osascript -e 'quit app \"Safari\"'")),
+    (Empty, "show the graphics card", Model("system_profiler SPDisplaysDataType")),
+    (Empty, "eject the usb stick", Model("diskutil eject disk4")),
+    (Empty, "install the developer tools", Model("xcode-select --install")),
+    (Empty, "show my local backups", Model("tmutil listlocalsnapshots /")),
+];
+
+/// Every request for the system the tests run on. One that is also in the
+/// shared list has another answer here.
+fn requests() -> Vec<(Project, &'static str, Expected)> {
+    let differs = |project: Project, request: &str| {
+        ONLY_HERE
+            .iter()
+            .any(|(p, r, _)| *p == project && *r == request)
+    };
+    let shared = REQUESTS.iter().filter(|(p, r, _)| !differs(*p, r));
+    shared.chain(ONLY_HERE).copied().collect()
+}
+
 struct World {
     _home: tempfile::TempDir,
     home: PathBuf,
@@ -179,6 +263,8 @@ impl World {
         std::fs::create_dir(&path).unwrap();
         // Only these programs exist, so the results do not depend on the machine.
         for tool in [
+            #[cfg(target_os = "macos")]
+            "brew",
             "apt",
             "awk",
             "cargo",
@@ -225,6 +311,46 @@ impl World {
             let file = path.join(tool);
             std::fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        if cfg!(target_os = "macos") {
+            // GiCo looks which `sed` it is, because the one of GNU differs.
+            std::fs::remove_file(path.join("sed")).unwrap();
+            std::os::unix::fs::symlink("/usr/bin/sed", path.join("sed")).unwrap();
+            for tool in [
+                "caffeinate",
+                "defaults",
+                "diskutil",
+                "ditto",
+                "dscacheutil",
+                "ipconfig",
+                "kill",
+                "killall",
+                "launchctl",
+                "mdfind",
+                "memory_pressure",
+                "networksetup",
+                "open",
+                "osascript",
+                "pbcopy",
+                "pbpaste",
+                "pmset",
+                "say",
+                "screencapture",
+                "shasum",
+                "softwareupdate",
+                "stat",
+                "sw_vers",
+                "sysctl",
+                "system_profiler",
+                "textutil",
+                "tmutil",
+                "uname",
+                "xcode-select",
+            ] {
+                let file = path.join(tool);
+                std::fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
         }
         let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .map(|dir| dir.join("git"))
@@ -396,13 +522,14 @@ fn problem(project: Project, request: &str, expected: Expected) -> Option<String
 #[test]
 fn everyday_requests_get_the_right_command() {
     LazyLock::force(&WORLD);
+    let requests = requests();
     let next = AtomicUsize::new(0);
     let problems = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..6 {
             scope.spawn(|| {
                 while let Some((project, request, expected)) =
-                    REQUESTS.get(next.fetch_add(1, Ordering::SeqCst))
+                    requests.get(next.fetch_add(1, Ordering::SeqCst))
                 {
                     if let Some(problem) = problem(*project, request, *expected) {
                         problems.lock().unwrap().push(problem);
@@ -417,15 +544,15 @@ fn everyday_requests_get_the_right_command() {
         problems.is_empty(),
         "{} of {} requests are wrong:\n{}",
         problems.len(),
-        REQUESTS.len(),
+        requests.len(),
         problems.join("\n")
     );
     // The brief for this table: at least 40 requests in four kinds of folder.
     let mut kinds = HashMap::new();
-    for (project, ..) in REQUESTS {
+    for (project, ..) in &requests {
         *kinds.entry(project).or_insert(0) += 1;
     }
-    assert!(REQUESTS.len() >= 40 && kinds.len() >= 4);
+    assert!(requests.len() >= 40 && kinds.len() >= 4);
 }
 
 #[test]

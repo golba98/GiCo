@@ -9,22 +9,37 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::{home, normalize};
+use crate::context::env::on_path;
 
 /// A folder such as "downloads". Finder shows some under translated names, but
 /// on disk they are always the English ones.
 pub fn user_folder(home: &Path, label: &str) -> PathBuf {
-    let mut name = label.to_owned();
+    let mut name = if label == "videos" { "movies" } else { label }.to_owned();
     name[..1].make_ascii_uppercase();
     home.join(name)
 }
 
 pub fn os_name() -> String {
-    "macos Linux".into()
+    let mut version = [0u8; 32];
+    let mut length = version.len();
+    let found = unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            version.as_mut_ptr().cast(),
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    match CStr::from_bytes_until_nul(&version).map(CStr::to_str) {
+        Ok(Ok(version)) if found == 0 => format!("macOS {version}"),
+        _ => "macOS".into(),
+    }
 }
 
 /// The command that updates everything the system's package manager installed.
 pub fn upgrade_packages() -> Option<&'static str> {
-    None
+    on_path("brew").then_some("brew update && brew upgrade")
 }
 
 /// Everything below this is also the start of the disk: `/System/Volumes/Data/Users`
@@ -82,9 +97,21 @@ fn folded(text: &str) -> String {
     text.to_uppercase().to_lowercase()
 }
 
+/// GNU programs that Homebrew installs with a `g` in front. `gsed` stays apart,
+/// because its options differ from those of the Mac's own `sed`.
+const GNU: &[&str] = &[
+    "awk", "cat", "chgrp", "chmod", "chown", "cp", "dd", "env", "find", "grep", "head", "install",
+    "kill", "ln", "mkdir", "mv", "nice", "nohup", "rm", "rmdir", "shred", "sort", "stat", "stdbuf",
+    "tail", "tar", "tee", "timeout", "touch", "truncate", "uniq", "unlink", "wc", "xargs",
+];
+
 /// The name a program is known by. The disk finds `rm` for `RM`.
 pub fn program_name(name: &str) -> String {
-    folded(name)
+    let name = folded(name);
+    match name.strip_prefix('g') {
+        Some(gnu) if GNU.contains(&gnu) => gnu.to_owned(),
+        _ => name,
+    }
 }
 
 /// The device and number of what is at a path, without following a symlink.
@@ -125,10 +152,9 @@ fn known(dir: &'static str) -> Identity {
 /// Is this one of the system's own folders?
 fn is_any(path: &Path, dirs: &[&'static str]) -> bool {
     let name = folded(&path.to_string_lossy());
-    if dirs.iter().any(|dir| name == folded(dir)) {
-        return true;
-    }
-    identity(path).is_some_and(|id| dirs.iter().any(|dir| known(dir) == Some(id)))
+    // The names in the lists are plain ASCII.
+    dirs.iter().any(|dir| name.eq_ignore_ascii_case(dir))
+        || identity(path).is_some_and(|id| dirs.iter().any(|dir| known(dir) == Some(id)))
 }
 
 fn is_inside(path: &Path, dirs: &[&'static str]) -> bool {

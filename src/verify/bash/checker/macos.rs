@@ -1,6 +1,10 @@
 //! Programs that only macOS has.
 
+use std::path::Path;
+
+use super::arguments::in_place_word;
 use super::{Checker, Target};
+use crate::platform::{self, System};
 use crate::verify::bash::lexer::Word;
 use crate::verify::bash::programs::{has, options};
 
@@ -57,6 +61,7 @@ impl Checker<'_> {
         let given = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
         let problem = match name {
             "diskutil" => return self.diskutil(&words),
+            "sed" if self.sed_is_from_macos() => return self.sed_in_place(args),
             _ if name.starts_with("newfs_") => return self.erase(name, &operands),
             "asr" if given(&["--erase", "-erase"]) => {
                 self.block("'asr' erases the disk it restores to", None);
@@ -110,6 +115,28 @@ impl Checker<'_> {
             _ => return,
         };
         self.confirm(format!("'{name}' {problem}"), None);
+    }
+
+    /// The `sed` of macOS and the one of GNU disagree about `-i`.
+    pub(super) fn sed_is_from_macos(&self) -> bool {
+        platform::SYSTEM == System::MacOs
+            && platform::find_program(&self.start, "sed")
+                .and_then(|path| path.canonicalize().ok())
+                .is_none_or(|path| path == Path::new("/usr/bin/sed"))
+    }
+
+    fn sed_in_place(&mut self, args: &[Word]) {
+        let ending = args
+            .iter()
+            .position(|word| in_place_word(&word.text()))
+            .and_then(|i| args.get(i + 1))
+            .map(Word::text);
+        if ending.is_some_and(|ending| !ending.is_empty() && !ending.starts_with('.')) {
+            self.warn(
+                "'sed -i' of macOS takes the next word as the ending of a backup file",
+                Some("use sed -i '' to change the file without a backup"),
+            );
+        }
     }
 
     /// `open` starts programs, scripts and installers.

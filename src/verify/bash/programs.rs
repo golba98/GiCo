@@ -253,7 +253,7 @@ pub(super) fn usage(program: &str) -> Usage {
             &["-f", "--file"],
             &[],
         ),
-        "sed" => of(
+        "sed" | "gsed" => of(
             TextThenInputs,
             &["-e", "--expression", "-l"],
             &["-f", "--file"],

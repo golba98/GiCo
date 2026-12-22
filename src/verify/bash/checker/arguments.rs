@@ -9,6 +9,11 @@ use crate::verify::bash::programs::{
     usage, Code, Operands,
 };
 
+/// `-i`, also after other options as in `-Ei`, with nothing behind it.
+pub(super) fn in_place_word(text: &str) -> bool {
+    text.len() > 1 && !text.starts_with("--") && text.starts_with('-') && text.ends_with('i')
+}
+
 impl Checker<'_> {
     fn change_dir(&mut self, args: &[Word]) {
         let (_, operands) = options(args);
@@ -126,6 +131,10 @@ impl Checker<'_> {
                     self.require(file, true);
                 }
                 i += 2;
+                continue;
+            }
+            if name == "sed" && in_place_word(&text) && self.sed_is_from_macos() {
+                i += 1; // The ending of the backup file.
                 continue;
             }
             let (flag, attached) = match text.split_once('=') {

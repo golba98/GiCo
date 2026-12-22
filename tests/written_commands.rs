@@ -10,8 +10,30 @@ use gico::context::{ContextEngine, EngineConfig};
 
 /// Programs that are "installed" here, so that the machine makes no difference.
 const TOOLS: &[&str] = &[
-    "apt", "awk", "cargo", "cmake", "dotnet", "free", "g++", "git", "go", "gradle", "java", "jq",
-    "just", "lsof", "make", "node", "npm", "ps", "python3", "ss", "df", "find",
+    #[cfg(target_os = "macos")]
+    "brew",
+    "apt",
+    "awk",
+    "cargo",
+    "cmake",
+    "dotnet",
+    "free",
+    "g++",
+    "git",
+    "go",
+    "gradle",
+    "java",
+    "jq",
+    "just",
+    "lsof",
+    "make",
+    "node",
+    "npm",
+    "ps",
+    "python3",
+    "ss",
+    "df",
+    "find",
 ];
 
 /// A folder name, the files in it, and the requests made there.
@@ -335,7 +357,7 @@ fn commands_are_the_ones_that_were_recorded() {
         std::fs::write(bin.join(tool), "#!/bin/sh\nexit 1\n").unwrap();
         executable(&bin.join(tool));
     }
-    for dir in ["Downloads", "Videos"] {
+    for dir in ["Downloads", "Videos", "Movies"] {
         std::fs::create_dir(home.join(dir)).unwrap();
     }
     std::env::set_var("PATH", &bin);
