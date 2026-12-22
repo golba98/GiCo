@@ -105,7 +105,6 @@ const SENSITIVE_NAMES: &[&str] = &[
     "secrets",
     "secrets.json",
     "secrets.yaml",
-    "config.json", // only sensitive inside .docker; handled by dir rule
 ];
 
 const SENSITIVE_DIRS: &[&str] = &[
@@ -123,14 +122,43 @@ const SENSITIVE_SUFFIXES: &[&str] = &[
     ".pem", ".key", ".p12", ".pfx", ".crt", ".der", ".asc", ".gpg", ".env", ".secret",
 ];
 
-const SENSITIVE_SUBSTRINGS: &[&str] = &[
-    "id_rsa",
-    "id_ed25519",
-    "id_ecdsa",
+/// Beginnings of private key files, such as `id_rsa_work`.
+const PRIVATE_KEYS: &[&str] = &["id_rsa", "id_dsa", "id_ed25519", "id_ecdsa"];
+
+/// Words in a name, so that `auth-token` is hidden and `tokenizer.rs` is not.
+const SENSITIVE_WORDS: &[&str] = &[
     "credential",
+    "credentials",
     "secret",
+    "secrets",
     "token",
+    "tokens",
+    "accesstoken",
+    "apitoken",
+    "authtoken",
+    "clientsecret",
 ];
+
+/// Lowercase words of a name: `apiToken_2.txt` is api, token, 2 and txt.
+fn name_words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut previous = ' ';
+    for (at, c) in name.char_indices() {
+        // `apiToken` and `APIToken` both have two words.
+        let starts = c.is_uppercase()
+            && (previous.is_lowercase()
+                || previous.is_uppercase()
+                    && name[at + c.len_utf8()..].starts_with(char::is_lowercase));
+        if starts || !c.is_alphanumeric() {
+            words.push(String::new());
+        }
+        if c.is_alphanumeric() {
+            words.last_mut().expect("one word").extend(c.to_lowercase());
+        }
+        previous = c;
+    }
+    words
+}
 
 /// Filename fragments that look like prompt-injection attempts. Matching
 /// names are excluded from context entirely.
@@ -170,11 +198,21 @@ pub fn is_sensitive(name: &str, is_dir: bool) -> bool {
     if SENSITIVE_SUFFIXES.iter().any(|s| lower.ends_with(s)) {
         return true;
     }
-    // id_rsa, id_rsa.pub, prod.credentials.txt, aws_secret.key, auth-token ...
-    if SENSITIVE_SUBSTRINGS.iter().any(|s| lower.contains(s)) {
-        return true;
-    }
-    false
+    PRIVATE_KEYS.iter().any(|key| lower.contains(key))
+        || name_words(name)
+            .iter()
+            .any(|word| SENSITIVE_WORDS.contains(&word.as_str()))
+}
+
+/// The same for a full path: Docker keeps logins in `.docker/config.json`,
+/// while other files of that name are ordinary settings.
+pub fn is_sensitive_path(path: &Path, is_dir: bool) -> bool {
+    let name = path.file_name().map(|name| name.to_string_lossy());
+    let folder = path.parent().and_then(Path::file_name);
+    name.is_some_and(|name| {
+        is_sensitive(&name, is_dir)
+            || name.eq_ignore_ascii_case("config.json") && folder.is_some_and(|f| f == ".docker")
+    })
 }
 
 /// True if a filename contains prompt-injection markers.
@@ -341,7 +379,7 @@ fn walk(
             // much was omitted) but do not store or descend further.
             continue;
         }
-        if is_sensitive(&raw_name, is_dir) {
+        if is_sensitive_path(&path, is_dir) {
             *excl_sens += 1;
             continue;
         }
