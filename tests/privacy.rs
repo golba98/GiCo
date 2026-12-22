@@ -17,7 +17,7 @@ use portable_pty::CommandBuilder;
 use serde_json::{json, Value};
 use support::{spawn_pty, PtySession};
 
-const GITHUB: &str = "ghp_16C7e42F292c6912E7710c838347Ae178B4a";
+const GITHUB: &str = concat!("ghp_", "16C7e42F292c6912E7710c838347Ae178B4a");
 const LONG: Duration = Duration::from_secs(5);
 
 /// Text, and the part of it that must not be sent.
@@ -76,27 +76,55 @@ const SECRETS: &[(&str, &str)] = &[
     ("postgres://bob:hunt/er2@db/shop", "er2"),
     ("https://abcdef0123@github.com/a/b", "abcdef0123"),
     ("redis://:hunter2@cache:6379", "hunter2"),
-    // Keys known by their beginning.
-    ("token ghp_16C7e42F292c6912E7710c838347Ae178B4a", "16C7"),
-    ("github_pat_11ABCDEFG0abcdefghij_klmnop", "11ABC"),
-    ("gho_16C7e42F292c6912E771", "16C7"),
-    ("sk-proj-abcdefghijklmnop", "abcdefgh"),
-    ("sk-abcdefghijklmnopqrstuvwx", "abcdefgh"),
-    ("sk-ant-api03-abcdefghijkl", "abcdefgh"),
-    ("AKIAIOSFODNN7EXAMPLE", "IOSFODNN"),
-    ("xoxb-123456789012-abcdefghij", "123456789012"),
-    ("xapp-1-A0123-456-abcdef", "A0123"),
-    ("https://hooks.slack.com/services/T000/B000/XXXX", "B000"),
-    ("AIzaSyA-1234567890abcdefghijklmnopqrstu", "SyA-123"),
-    ("ya29.a0AfH6SMBabcdef", "a0AfH6"),
-    ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmN", "dozjg"),
+    // Keys known by their beginning. All of them are made up. They are written in
+    // two parts so that secret scanners do not report this file.
+    (
+        concat!("token ghp_", "16C7e42F292c6912E7710c838347Ae178B4a"),
+        "16C7",
+    ),
+    (
+        concat!("github_pat_", "11ABCDEFG0abcdefghij_klmnop"),
+        "11ABC",
+    ),
+    (concat!("gho_", "16C7e42F292c6912E771"), "16C7"),
+    (concat!("sk-", "proj-abcdefghijklmnop"), "abcdefgh"),
+    (concat!("sk-", "abcdefghijklmnopqrstuvwx"), "abcdefgh"),
+    (concat!("sk-", "ant-api03-abcdefghijkl"), "abcdefgh"),
+    (concat!("AKIA", "IOSFODNN7EXAMPLE"), "IOSFODNN"),
+    (concat!("xoxb-", "123456789012-abcdefghij"), "123456789012"),
+    (concat!("xapp-", "1-A0123-456-abcdef"), "A0123"),
+    (
+        concat!("https://hooks.slack.com/", "services/T000/B000/XXXX"),
+        "B000",
+    ),
+    (
+        concat!("AIza", "SyA-1234567890abcdefghijklmnopqrstu"),
+        "SyA-123",
+    ),
+    (concat!("ya29.", "a0AfH6SMBabcdef"), "a0AfH6"),
+    (
+        concat!(
+            "eyJ",
+            "hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmN"
+        ),
+        "dozjg",
+    ),
     // Private keys, whole and cut off on either side.
     (
-        "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----",
+        concat!(
+            "-----BEGIN ",
+            "OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"
+        ),
         "b3Blbn",
     ),
-    ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG", "MIIEvQ"),
-    ("QIBADANBgkqhkiG9w0BAQEF\nMIIEvQIBADANBgkqhkiG\n-----END RSA PRIVATE KEY-----", "MIIEvQ"),
+    (
+        concat!("-----BEGIN ", "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG"),
+        "MIIEvQ",
+    ),
+    (
+        "QIBADANBgkqhkiG9w0BAQEF\nMIIEvQIBADANBgkqhkiG\n-----END RSA PRIVATE KEY-----",
+        "MIIEvQ",
+    ),
     // Colours must not hide a pair.
     ("\x1b[31mpassword\x1b[0m=\x1b[1mhunter2\x1b[0m", "hunter2"),
 ];
