@@ -3,12 +3,15 @@
 //! classification, general planners, intent-aware verification and the
 //! structured prompt contract.
 
+mod support;
+
 use std::path::Path;
 
 use gico::context::{ContextEngine, EngineConfig};
 use gico::intent::{self, Intent};
 use gico::plan;
 use gico::verify::{self, Verdict};
+use support::prompt_for;
 
 fn engine() -> ContextEngine {
     ContextEngine::new(EngineConfig {
@@ -484,22 +487,23 @@ fn prompt_contains_intent_and_verified_constraints() {
         "build/CMakeCache.txt",
         &cache_txt(tmp.path(), "build", "/old/renamed-away path"),
     );
-    let ctx = engine()
-        .collect_at(tmp.path(), "compile and run this project")
-        .unwrap();
-    let prompt = engine().render_prompt(&ctx);
-    assert!(prompt.contains("## Intent"), "prompt: {prompt}");
-    assert!(prompt.contains("build and then run"), "prompt: {prompt}");
+    let prompt = prompt_for(tmp.path(), "compile and run this project");
+    let (instructions, evidence) = prompt.split_once("Evidence: ").unwrap();
+    // The request itself tells the model what is wanted.
     assert!(
-        prompt.contains("## Verified constraints"),
+        instructions.contains("User: \"compile and run this project\""),
         "prompt: {prompt}"
     );
+    let facts: serde_json::Value = serde_json::from_str(evidence.trim()).unwrap();
     assert!(
-        prompt.contains("stale CMake build dir build"),
+        facts["constraints"]
+            .to_string()
+            .contains("stale CMake build dir build"),
         "prompt: {prompt}"
     );
-    assert!(
-        prompt.contains("Executable targets: myapp"),
+    assert_eq!(
+        facts["project"]["executable_targets"],
+        serde_json::json!(["myapp"]),
         "prompt: {prompt}"
     );
     assert!(

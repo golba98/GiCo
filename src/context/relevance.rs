@@ -2,7 +2,6 @@
 //! Deterministic: same scan + same request + same budget => same selection.
 
 use super::fs::{FileEntry, FileKind};
-use super::prompt::estimate_tokens;
 use super::RawScan;
 
 /// Map a lowercase file extension to request keywords that make it relevant.
@@ -135,6 +134,5 @@ pub fn select(scan: &RawScan, request: &str, budget_tokens: usize) -> Vec<FileEn
     }
 
     selected.sort_by(|a, b| a.path.cmp(&b.path));
-    let _ = estimate_tokens(""); // keep import used
     selected
 }

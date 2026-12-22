@@ -4,10 +4,13 @@
 //! in the prompt, and the verifier must catch the invented name if the
 //! model still produces it.
 
+mod support;
+
 use std::path::Path;
 
 use gico::context::{ContextEngine, EngineConfig};
 use gico::verify;
+use support::prompt_for;
 
 fn engine() -> ContextEngine {
     ContextEngine::new(EngineConfig {
@@ -33,10 +36,7 @@ fn setup_merkle_like_project(dir: &Path) {
 fn context_supplies_exact_capitalized_filenames() {
     let tmp = tempfile::tempdir().unwrap();
     setup_merkle_like_project(tmp.path());
-    let ctx = engine()
-        .collect_at(tmp.path(), "compile and run this C++ project")
-        .unwrap();
-    let prompt = engine().render_prompt(&ctx);
+    let prompt = prompt_for(tmp.path(), "compile and run this C++ project");
     for f in [
         "main.cpp",
         "Wallet.cpp",
@@ -51,9 +51,8 @@ fn context_supplies_exact_capitalized_filenames() {
         !prompt.contains("wallet.cpp"),
         "prompt must not contain the invented name"
     );
-    // The detected context must tell the model there is no build system and a compiler exists.
-    assert!(prompt.contains("Build system: none detected"));
-    assert!(prompt.contains("g++") || prompt.contains("clang++") || prompt.contains("Compilers:"));
+    // The model must be told that there is no build system.
+    assert!(prompt.contains("\"build_system\":null"), "{prompt}");
 }
 
 #[test]
@@ -77,14 +76,4 @@ fn verifier_accepts_correct_glob_command() {
     let scan = engine().scan(tmp.path()).unwrap();
     let report = verify::verify(good, tmp.path(), &scan.entries);
     assert!(!report.has_errors(), "issues: {:?}", report.issues);
-}
-
-#[test]
-fn llm_output_extraction_handles_fences_and_dollar() {
-    assert_eq!(
-        gico::llm::extract_command("```sh\ng++ *.cpp -o output && ./output\n```"),
-        "g++ *.cpp -o output && ./output"
-    );
-    assert_eq!(gico::llm::extract_command("$ ls -la"), "ls -la");
-    assert_eq!(gico::llm::extract_command("cargo build"), "cargo build");
 }
