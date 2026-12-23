@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 262" width="840" height="262" role="img" aria-labelledby="t d">
+<title id="t">How GiCo works</title>
+<desc id="d">Your request is matched with facts about the project. If they are not enough, a small model suggests a command. Every command goes through the checker. You decide, and only then it runs. Refining goes back to the model.</desc>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}.t{font-size:15px;font-weight:600;fill:#F2F6F7;text-anchor:middle}.s{font-size:12px;fill:#A3B5BD;text-anchor:middle}.l{font-size:12px;fill:#A3B5BD}</style>
+<defs><marker id="a" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#6F8B97"/></marker></defs>
+<rect x=".5" y=".5" width="839" height="261" rx="12" fill="#0C181F" stroke="#2F4B58"/>
+<path d="M156 71H186" fill="none" stroke="#6F8B97" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M321 71H351" fill="none" stroke="#6F8B97" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M486 71H516" fill="none" stroke="#6F8B97" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M651 71H681" fill="none" stroke="#6F8B97" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M255 104V159" fill="none" stroke="#6F8B97" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M321 184H420V107" fill="none" stroke="#6F8B97" stroke-width="1.75" marker-end="url(#a)"/>
+<path d="M585 104V208H324" fill="none" stroke="#6F8B97" stroke-width="1.75" marker-end="url(#a)"/>
+<rect x="24" y="38" width="132" height="66" rx="10" fill="#152832" stroke="#2F4B58"/><text x="90" y="67" class="t">Your request</text><text x="90" y="87" class="s">“run this project”</text>
+<rect x="189" y="38" width="132" height="66" rx="10" fill="#152832" stroke="#2F4B58"/><text x="255" y="67" class="t">Project facts</text><text x="255" y="87" class="s">files, tools, targets</text>
+<rect x="354" y="38" width="132" height="66" rx="10" fill="#152832" stroke="#4CC9D6"/><text x="420" y="67" class="t">Checker</text><text x="420" y="87" class="s">one of four verdicts</text>
+<rect x="519" y="38" width="132" height="66" rx="10" fill="#152832" stroke="#4CC9D6"/><text x="585" y="67" class="t">You decide</text><text x="585" y="87" class="s">run, edit or cancel</text>
+<rect x="684" y="38" width="132" height="66" rx="10" fill="#152832" stroke="#2F4B58"/><text x="750" y="67" class="t">It runs</text><text x="750" y="87" class="s">in your terminal</text>
+<rect x="189" y="162" width="132" height="66" rx="10" fill="#152832" stroke="#2F4B58"/><text x="255" y="191" class="t">Small model</text><text x="255" y="211" class="s">suggests a command</text>
+<text x="266" y="137" class="l">not enough</text>
+<text x="432" y="150" class="l">command</text>
+<text x="456" y="227" class="l">refine: say what to change</text>
+</svg>

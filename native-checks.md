@@ -32,7 +32,7 @@ In Terminal, and the first four also in one other terminal app (iTerm2, VS Code,
 | M5 | `gico auth login`, enter `test-key-only`. Then `gico --backend openai status` | No key is shown. The status says that OpenAI refuses the key |
 | M6 | Replace `gico` with another build of it, then `gico --backend openai status` | macOS asks if `gico` may use the key. **Allow** works, **Deny** gives a clear message |
 | M7 | `gico auth logout`, then search for `gico` in Keychain Access | There is no entry |
-| M8 | Download the file with Safari, unpack it, start `gico` | macOS refuses. After the `xattr` command from the README it starts |
+| M8 | Download the file with Safari, unpack it, start `gico` | macOS refuses. After the `xattr` command from `docs/guide.md` it starts |
 
 Already done on an Apple Silicon Mac through a pseudo-terminal: `vim`, `less`, `git log`,
 `top`, resizing, Ctrl+Z with `fg`, Ctrl+C, and the Zsh hook. M1, M3 and M4 repeat this
@@ -45,7 +45,7 @@ in the old console window (start `conhost powershell`) and in the terminal of VS
 
 | # | Do this | Expected |
 | --- | --- | --- |
-| W1 | Install GiCo with the commands in the README | `gico --version` answers. No warning |
+| W1 | Install GiCo with the commands in `docs/guide.md` | `gico --version` answers. No warning |
 | W2 | Download the zip with a browser, unpack it, double-click `gico.exe` | SmartScreen may warn. **More info**, **Run anyway** works |
 | W3 | `gico setup --powershell`, open a new window, `gico "go to downloads"`, Enter | The prompt is in Downloads. If scripts are switched off, GiCo explains it and changes nothing |
 | W4 | Run with GiCo: `git log`, then `vim` or `edit`, then `python` | Each can be used normally, also after the window is resized |
