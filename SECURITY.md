@@ -16,8 +16,8 @@ Fixes go into the newest release. Older versions are not updated.
   shown.
 - A command that destroys data gets no warning.
 - A file, a project or a model's answer makes GiCo do one of these things.
-- A password or key reaches a model, or anything reaches OpenAI that the README
-  does not mention.
+- A password or key reaches a model, or anything reaches OpenAI that the
+  [guide](docs/guide.md#what-leaves-your-computer) does not mention.
 
 ## What GiCo does not promise
 

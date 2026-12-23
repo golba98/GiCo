@@ -9,7 +9,7 @@ repository = "https://github.com/golba98/GiCo"
 readme = "README.md"
 keywords = ["cli", "shell", "terminal", "ollama", "assistant"]
 categories = ["command-line-utilities"]
-exclude = ["/.github", "/evaluation", "/packaging", "/native-checks.md"]
+exclude = ["/.github", "/evaluation", "/packaging", "/docs", "/native-checks.md"]
 
 [features]
 # Builds gico-bench, the benchmark for people who work on GiCo.

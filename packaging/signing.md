@@ -15,7 +15,7 @@ ask for, as read on 2026-12-22 (they are marked as a draft).
 | Two-factor sign-in for everyone, at GitHub and SignPath | To be checked by the owner |
 | Roles: authors, reviewers, approvers | To be written down. One person can have all three |
 | A "Code signing policy" on the project's page | **Missing.** Text below |
-| Instructions to uninstall | Yes, in the README |
+| Instructions to uninstall | Yes, in `docs/guide.md` |
 | No features that look for or use security holes | GiCo has none. It checks commands before they run |
 
 Things to know before applying:
