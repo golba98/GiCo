@@ -1,6 +1,6 @@
 //! Small compositional grammar for common file queries. Every production consumes
 //! the whole request. Literals retain their spelling and are quoted on rendering.
-use crate::context::fs::shell_quote;
+use crate::platform::comparable;
 use regex_lite::{Captures, Regex};
 use std::{path::Path, sync::LazyLock};
 
@@ -106,8 +106,8 @@ pub(crate) enum Query {
 
 #[derive(Debug)]
 pub(crate) struct Destination {
-    path: String,
-    overwrite: bool,
+    pub path: String,
+    pub overwrite: bool,
 }
 
 #[derive(Debug)]
@@ -160,7 +160,7 @@ impl Query {
         if request.chars().any(char::is_control) || request.len() > 4096 {
             return None;
         }
-        let tokens = shlex::split(request.trim().trim_end_matches('?'))?;
+        let tokens = crate::platform::words(request.trim().trim_end_matches('?'))?;
         let sentence = tokens
             .iter()
             .map(|t| t.replace(' ', "\u{1f}"))
@@ -571,95 +571,27 @@ impl Query {
         })
     }
 
+    /// The command for this query, or why there is none.
     pub(crate) fn render(&self, cwd: &Path) -> Result<String, String> {
-        let path = |s: &str| {
-            shell_quote(&if s.starts_with('-') {
-                format!("./{s}")
-            } else {
-                s.to_owned()
-            })
-        };
+        self.check(cwd)?;
+        crate::write::query(self)
+    }
+
+    /// Do the files it needs exist, and is the destination free?
+    pub(crate) fn check(&self, cwd: &Path) -> Result<(), String> {
         match self {
-            Self::UpgradePackages => {
-                use crate::context::env::on_path;
-                // The distro's own metadata takes precedence when multiple managers coexist.
-                let distro = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-                let family = distro
-                    .lines()
-                    .filter(|l| l.starts_with("ID=") || l.starts_with("ID_LIKE="))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .to_lowercase();
-                let cmd = if ["fedora", "rhel", "centos"]
-                    .iter()
-                    .any(|id| family.contains(id))
-                    && on_path("dnf")
-                {
-                    "sudo dnf upgrade"
-                } else if ["debian", "ubuntu"].iter().any(|id| family.contains(id))
-                    && on_path("apt-get")
-                {
-                    "sudo apt-get update && sudo apt-get upgrade"
-                } else if family.contains("arch") && on_path("pacman") {
-                    "sudo pacman -Syu"
-                } else if family.contains("suse") && on_path("zypper") {
-                    "sudo zypper update"
-                } else {
-                    return Err("Which system package manager should handle the upgrade?".into());
-                };
-                Ok(cmd.into())
-            }
-            Self::Journal {
-                severity,
-                limit,
-                unit,
-            } => {
-                let mut command = format!("journalctl --no-pager -p {severity} -n {limit}");
-                if let Some(u) = unit {
-                    command.push_str(&format!(" -u {}", shell_quote(u)));
-                }
-                Ok(command)
-            }
-            Self::Architecture => Ok("uname -m".into()),
-            Self::DirectoryName => Ok("basename -- \"$PWD\"".into()),
-            Self::DiskSpace => Ok("df -h .".into()),
-            Self::Ranked {
-                scope,
-                limit,
-                largest,
-            } => {
+            Self::Ranked { scope, .. } => {
                 if !cwd.join(scope).is_dir() {
                     return Err(format!("Search directory does not exist: {scope}"));
                 }
-                Ok(format!("find {} -type f -printf '%s %p\\0' | sort -z {} | head -z -n {limit} | tr '\\0' '\\n'",path(scope),if *largest{"-nr"}else{"-n"}))
             }
-            Self::AggregateLines(p) => Ok(format!(
-                "find . -type f -name {} -exec cat -- '{{}}' + | wc -l",
-                shell_quote(p)
-            )),
-            Self::TreeSize => Ok("du -sh .".into()),
             Self::Launch { input, python } => {
                 if !cwd.join(input).is_file() {
                     return Err(format!("Executable does not exist: {input}"));
                 }
-                if *python {
-                    return Ok(format!("python3 -- {}", path(input)));
-                }
-                use std::os::unix::fs::PermissionsExt;
-                if !cwd
-                    .join(input)
-                    .metadata()
-                    .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-                {
+                if !python && !crate::platform::is_program(&cwd.join(input)) {
                     return Err(format!("File is not executable: {input}"));
                 }
-                Ok(
-                    if Path::new(input).is_absolute() || input.starts_with("./") {
-                        path(input)
-                    } else {
-                        path(&format!("./{input}"))
-                    },
-                )
             }
             Self::Write {
                 inputs,
@@ -680,136 +612,32 @@ impl Query {
                         return Err(format!("Destination {destination} already exists. Specify a new path or whether to overwrite it."));
                     }
                 }
-                let out = path(destination);
-                Ok(match method {
-                    Write::Text(value) => format!("printf '%s\\n' {} > {out}", shell_quote(value)),
-                    Write::Empty => format!("touch -- {out}"),
-                    Write::Copy => format!("cp -- {} {out}", path(&inputs[0])),
-                    Write::Join => {
-                        format!("cat -- {} {} > {out}", path(&inputs[0]), path(&inputs[1]))
-                    }
-                    Write::Append(value) => {
-                        format!("printf '%s\\n' {} >> {out}", shell_quote(value))
-                    }
-                })
             }
             Self::Stream {
-                input,
-                operation,
-                destination,
+                input, destination, ..
             } => {
                 if !cwd.join(input).is_file() {
                     return Err(format!("Input file does not exist: {input}"));
                 }
-                let f = path(input);
-                let mut cmd = match operation {
-                    Transform::AdjacentUnique => format!("uniq -- {f}"),
-                    Transform::JsonIndex(index) => format!("jq -r '.[{index}]' -- {f}"),
-                    Transform::Contents => format!("cat -- {f}"),
-                    Transform::Extension => format!("basename -- {f} | awk -F . '{{print $NF}}'"),
-                    Transform::JsonKey(key) => {
-                        format!("jq -r --arg key {} '.[$key]' -- {f}", shell_quote(key))
-                    }
-                    // Characters denote Unicode code points even in a C-locale shell.
-                    Transform::Count("-m") => format!("LC_ALL=C.UTF-8 wc -m < {f}"),
-                    Transform::Count(flag) => format!("wc {flag} < {f}"),
-                    Transform::DistinctCount => format!("sort -u -- {f} | wc -l"),
-                    Transform::Slice { end, amount, unit } => {
-                        if unit.starts_with("character") {
-                            // POSIX cut works on each line. Keep character selection on
-                            // the full stream so UTF-8 and embedded newlines are counted.
-                            let script = if *end {
-                                format!("import sys, collections; sys.stdout.write(\"\".join(collections.deque(iter(lambda: sys.stdin.read(1), \"\"), maxlen={amount})))")
-                            } else {
-                                format!("import sys; sys.stdout.write(sys.stdin.read({amount}))")
-                            };
-                            format!("python3 -c {} < {f}", shell_quote(&script))
-                        } else {
-                            format!(
-                                "{} {} {amount} -- {f}",
-                                if *end { "tail" } else { "head" },
-                                if unit.starts_with("byte") { "-c" } else { "-n" }
-                            )
-                        }
-                    }
-                    Transform::Line(n) => format!("sed -n '{n}p' -- {f}"),
-                    Transform::Field { index, separator } => {
-                        if *separator == '\t' {
-                            format!("cut -f {index} -- {f}")
-                        } else {
-                            format!(
-                                "cut -d {} -f {index} -- {f}",
-                                shell_quote(&separator.to_string())
-                            )
-                        }
-                    }
-                    Transform::Extreme { highest } => format!(
-                        "sort {} -- {f} | head -n 1",
-                        if *highest { "-nr" } else { "-n" }
-                    ),
-                    Transform::Sort {
-                        numeric,
-                        reverse,
-                        unique,
-                    } => {
-                        let flags = format!(
-                            "{}{}{}",
-                            if *numeric { " -n" } else { "" },
-                            if *reverse { " -r" } else { "" },
-                            if *unique { " -u" } else { "" }
-                        );
-                        format!("sort{flags} -- {f}")
-                    }
-                    Transform::SortField {
-                        index,
-                        separator,
-                        numeric,
-                        reverse,
-                    } => {
-                        let key = format!(
-                            "{index},{index}{}{}",
-                            if *numeric { "n" } else { "" },
-                            if *reverse { "r" } else { "" }
-                        );
-                        if *separator == '\t' {
-                            format!("python3 -c 'import os,sys; os.execvp(\"sort\", [\"sort\", \"-t\", \"\\t\", \"-k\", *sys.argv[1:]])' {key} -- {f}")
-                        } else {
-                            format!(
-                                "sort -t {} -k {key} -- {f}",
-                                shell_quote(&separator.to_string())
-                            )
-                        }
-                    }
-                    Transform::Nonempty => format!("grep -v -e '^$' -- {f}"),
-                    Transform::Match {
-                        pattern,
-                        regex,
-                        exclude,
-                        output,
-                    } => match_command(&f, pattern, *regex, *exclude, output),
+                let Some(dest) = destination else {
+                    return Ok(());
                 };
-                if let Some(dest) = destination {
-                    use std::os::unix::fs::MetadataExt;
-                    let name = &dest.path;
-                    let d = cwd.join(name);
-                    if let Ok(md) = d.symlink_metadata() {
-                        if !dest.overwrite || !md.is_file() {
-                            return Err(format!("Destination {name} already exists. Specify whether to overwrite it."));
-                        }
-                        if cwd
-                            .join(input)
-                            .metadata()
-                            .is_ok_and(|src| (src.dev(), src.ino()) == (md.dev(), md.ino()))
-                        {
-                            return Err(format!("Destination {name} is also the input file."));
-                        }
+                let name = &dest.path;
+                let d = cwd.join(name);
+                if let Ok(md) = d.symlink_metadata() {
+                    if !dest.overwrite || !md.is_file() {
+                        return Err(format!(
+                            "Destination {name} already exists. Specify whether to overwrite it."
+                        ));
                     }
-                    if !d.parent().is_some_and(Path::is_dir) {
-                        return Err(format!("Destination directory does not exist: {name}"));
+                    let id = |path| crate::platform::file_id(path).ok();
+                    if id(&cwd.join(input)).is_some_and(|src| Some(src) == id(&d)) {
+                        return Err(format!("Destination {name} is also the input file."));
                     }
-                    cmd.push_str(&format!(" > {}", path(name)));
                 }
-                Ok(cmd)
+                if !d.parent().is_some_and(Path::is_dir) {
+                    return Err(format!("Destination directory does not exist: {name}"));
+                }
             }
             Self::Search {
                 scope,
@@ -820,62 +648,14 @@ impl Query {
                 if !cwd.join(scope).is_dir() {
                     return Err(format!("Search directory does not exist: {scope}"));
                 }
-                if let Search::Content(p, regex) = predicate {
-                    if *shallow || exclude.is_some() {
-                        return Err("Which file selection should the content search use?".into());
-                    }
-                    return Ok(match_command(
-                        &path(scope),
-                        p,
-                        *regex,
-                        false,
-                        &MatchOutput::Files,
-                    ));
+                if matches!(predicate, Search::Content(..)) && (*shallow || exclude.is_some()) {
+                    return Err("Which file selection should the content search use?".into());
                 }
-                let mut cmd = format!("find {}", path(scope));
-                if *shallow {
-                    cmd.push_str(" -maxdepth 1");
-                }
-                cmd.push_str(&match predicate {
-                    Search::Link => " -type l".into(),
-                    Search::Empty => " -type f -empty".into(),
-                    Search::Name(p) => format!(" -type f -name {}", shell_quote(p)),
-                    Search::Larger(n) => format!(" -type f -size +{n}c"),
-                    Search::Content(..) => unreachable!(),
-                });
-                if let Some(skip) = exclude {
-                    cmd.push_str(&format!(" ! -name {}", shell_quote(skip)));
-                }
-                Ok(cmd)
             }
+            _ => {}
         }
+        Ok(())
     }
-}
-
-fn match_command(
-    file: &str,
-    pattern: &str,
-    regex: bool,
-    exclude: bool,
-    output: &MatchOutput,
-) -> String {
-    let mode = if regex { "-E" } else { "-F" };
-    let negative = if exclude { " -v" } else { "" };
-    let flag = match output {
-        MatchOutput::Files => " -rl",
-        MatchOutput::Numbers => " -n",
-        MatchOutput::Count => " -c",
-        MatchOutput::Lines => "",
-    };
-    let suffix = if *output == MatchOutput::Numbers {
-        " | cut -d : -f 1"
-    } else {
-        ""
-    };
-    format!(
-        "grep {mode}{negative}{flag} -e {} -- {file}{suffix}",
-        shell_quote(pattern)
-    )
 }
 
 /// A vague, single-file quantity can use a compact model response. Only this
@@ -888,16 +668,15 @@ pub(crate) struct CountEvidence {
 
 impl CountEvidence {
     pub fn from_request(request: &str, raw: &crate::context::RawScan) -> Option<Self> {
-        let tokens = shlex::split(request.trim().trim_end_matches('?'))?;
+        let tokens = crate::platform::words(request.trim().trim_end_matches('?'))?;
         let mut path = None;
         let mut unit = None;
         let mut asks_quantity = false;
         for token in tokens {
-            if raw
-                .entries
-                .iter()
-                .any(|e| e.path == token && raw.environment.cwd.join(&e.path).is_file())
-            {
+            if raw.entries.iter().any(|e| {
+                comparable(&e.path) == comparable(&token)
+                    && raw.environment.cwd.join(&e.path).is_file()
+            }) {
                 if path.replace(token).is_some() {
                     return None;
                 }

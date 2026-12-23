@@ -625,12 +625,14 @@ pub fn navigation_target(command: &str, cwd: &Path) -> Option<PathBuf> {
     if program != "cd" || destination.is_empty() || destination.starts_with('-') {
         return None;
     }
-    cwd.join(destination).canonicalize().ok().filter(|path| {
-        path.is_dir()
-            && path
-                .to_str()
-                .is_some_and(|path| !path.chars().any(char::is_control))
-    })
+    crate::platform::canonicalize(&cwd.join(destination))
+        .ok()
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .to_str()
+                    .is_some_and(|path| !path.chars().any(char::is_control))
+        })
 }
 
 /// Quote-aware tokenizer (words only, operators kept).

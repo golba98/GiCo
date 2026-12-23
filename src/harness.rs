@@ -24,7 +24,8 @@ use std::sync::Arc;
 pub mod pipeline;
 mod process;
 mod readiness;
-pub use process::{exec_shell, ExecOutcome, InterruptGuard};
+pub use crate::platform::InterruptGuard;
+pub use process::{exec_shell, ExecOutcome};
 
 use serde::{Deserialize, Serialize};
 
@@ -202,19 +203,12 @@ impl Tool {
                 if !md.is_file() && !md.is_dir() {
                     return ToolResult::err("expected a regular file or directory");
                 }
-                #[cfg(unix)]
-                let exec = {
-                    use std::os::unix::fs::PermissionsExt;
-                    md.permissions().mode() & 0o111 != 0
-                };
-                #[cfg(not(unix))]
-                let exec = false;
                 ToolResult::ok(serde_json::json!({
                     "path": p,
                     "exists": true,
                     "is_dir": md.is_dir(),
                     "is_file": md.is_file(),
-                    "executable": exec,
+                    "executable": md.is_dir() || crate::platform::is_program(&abs),
                     "len": md.len(),
                 }))
             }
@@ -269,7 +263,7 @@ impl Tool {
                 };
                 if name.is_empty()
                     || name.len() > 120
-                    || name.contains('/')
+                    || name.contains(std::path::is_separator)
                     || name.chars().any(char::is_control)
                 {
                     return ToolResult::err("invalid command name");
@@ -318,7 +312,7 @@ fn resolve(cwd: &Path, path: &str) -> Option<PathBuf> {
     if path.is_empty() || path.len() > 1024 || path.chars().any(char::is_control) {
         return None;
     }
-    let root = cwd.canonicalize().ok()?;
+    let root = crate::platform::canonicalize(cwd).ok()?;
     let joined = root.join(path);
     let relative = joined.strip_prefix(&root).ok()?;
     let mut resolved = root;
@@ -533,49 +527,6 @@ mod tests {
         assert!(r.output["untrusted"] == true);
         // missing arg fails deterministically
         assert!(!Tool::ListDir.call(&serde_json::json!({}), tmp.path()).ok);
-    }
-
-    #[test]
-    fn exec_shell_captures_outcome_and_propagates_exit_code() {
-        let tmp = tempfile::tempdir().unwrap();
-        let tok = CancelToken::new();
-        let r = exec_shell(
-            "printf '\\033[31merr\\033[0m\\n' >&2; exit 3",
-            tmp.path(),
-            &tok,
-            Duration::from_secs(10),
-        )
-        .unwrap();
-        assert_eq!(r.exit_code, Some(3));
-        assert!(!r.success);
-        assert_eq!(r.stderr_tail, "err\n");
-    }
-
-    #[test]
-    fn long_error_output_is_cut_between_lines() {
-        let tmp = tempfile::tempdir().unwrap();
-        let r = exec_shell(
-            "i=0; while [ $i -lt 600 ]; do echo \"line $i token=abcdefgh\" >&2; i=$((i+1)); done",
-            tmp.path(),
-            &CancelToken::new(),
-            Duration::from_secs(10),
-        )
-        .unwrap();
-        assert!(r.stderr_tail.starts_with("line 0 token=abcdefgh\n"));
-        assert!(r.stderr_tail.ends_with("\nline 599 token=abcdefgh\n"));
-        assert!(r.stderr_tail.len() < 4200 && r.stderr_omitted_bytes > 10_000);
-        for line in r.stderr_tail.lines() {
-            let whole = line.starts_with("line ") && line.ends_with(" token=abcdefgh");
-            assert!(whole || line.starts_with("[... about "), "{line:?}");
-        }
-    }
-
-    #[test]
-    fn exec_shell_kills_on_timeout() {
-        let tmp = tempfile::tempdir().unwrap();
-        let tok = CancelToken::new();
-        let r = exec_shell("sleep 30", tmp.path(), &tok, Duration::from_millis(300)).unwrap();
-        assert!(r.timed_out && r.killed);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use super::env;
 use super::fs;
 use super::fs::{FileEntry, FileKind};
 use super::RawScan;
+use crate::write::{self, Action};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectInfo {
@@ -243,17 +244,20 @@ impl ProjectDetector for CppDetector {
             match &configured {
                 Some(bd) => (
                     Some("CMake".to_string()),
-                    Some(format!("cmake --build {}", super::fs::shell_quote(bd))),
+                    Some(format!("cmake --build {}", write::quote(bd))),
                     executable_targets
                         .first()
-                        .map(|t| format!("./{}/{}", bd, super::fs::shell_quote(t))),
+                        .map(|t| write::own_program(&format!("{bd}/{t}"))),
                 ),
                 None => (
                     Some("CMake".to_string()),
-                    Some("cmake -S . -B build && cmake --build build".to_string()),
+                    Some(write::steps(&[
+                        "cmake -S . -B build".into(),
+                        "cmake --build build".into(),
+                    ])),
                     executable_targets
                         .first()
-                        .map(|t| format!("./build/{}", super::fs::shell_quote(t))),
+                        .map(|t| write::own_program(&format!("build/{t}"))),
                 ),
             }
         } else {
@@ -261,8 +265,12 @@ impl ProjectDetector for CppDetector {
             match cc {
                 Some(cc) => (
                     None,
-                    Some(format!("{cc} *.cpp -o output")),
-                    Some("./output".to_string()),
+                    write::action(&Action::CompileCpp {
+                        compiler: &cc,
+                        nested: false,
+                    })
+                    .and_then(Result::ok),
+                    Some(write::own_program("output")),
                 ),
                 None => (None, None, None),
             }
@@ -391,9 +399,9 @@ impl ProjectDetector for PythonDetector {
         }
         let venv = n.contains(".venv") || n.contains("venv") || n.contains("env");
         let run_command = if n.contains("main.py") {
-            Some("python3 main.py".to_string())
+            Some(format!("{} main.py", write::python()))
         } else if py_files.len() == 1 {
-            Some(format!("python3 {}", py_files[0]))
+            Some(format!("{} {}", write::python(), py_files[0]))
         } else {
             None
         };

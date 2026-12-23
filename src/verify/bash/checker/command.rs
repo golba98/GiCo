@@ -1,12 +1,14 @@
 //! One command: its program, wrappers and the code it runs.
 
 use crate::context::env;
+use crate::platform::{self, System};
 
 use super::{Checker, Origin, Stdin};
-use crate::verify::lexer::{unknown, Part, Word};
-use crate::verify::parser::Simple;
-use crate::verify::programs::{
-    base_name, code_source, downloads, is_download, normalize, unwrap, Code, INTERPRETERS, SHELLS,
+use crate::verify::bash::lexer::{unknown, Part, Word};
+use crate::verify::bash::parser::Simple;
+use crate::verify::bash::programs::{
+    code_source, downloads, is_download, place_key, program_name, unwrap, Code, INTERPRETERS,
+    SHELLS,
 };
 use crate::verify::Severity;
 
@@ -94,7 +96,7 @@ impl Checker<'_> {
             return;
         };
         self.program(program, &name);
-        let name = base_name(&name).to_owned();
+        let name = program_name(&name);
         if args.is_empty()
             && !self.danger_only
             && matches!(
@@ -108,6 +110,9 @@ impl Checker<'_> {
             );
         }
         self.danger(&name, args);
+        if platform::SYSTEM == System::MacOs {
+            self.danger_on_macos(&name, args);
+        }
         self.runs_code(&name, args, &stdin);
         self.arguments(&name, args, &stdin);
     }
@@ -142,12 +147,11 @@ impl Checker<'_> {
         if self.runs_new_file(word) {
             return;
         }
-        use std::os::unix::fs::PermissionsExt;
         match path.metadata() {
             Ok(meta)
                 if meta.is_file()
-                    && (meta.permissions().mode() & 0o111 != 0
-                        || self.executable.contains(&normalize(&path))) => {}
+                    && (platform::is_program(&path)
+                        || self.executable.contains(&place_key(&path))) => {}
             Ok(_) if self.may_create.is_some() => {}
             Ok(_) => self.block(format!("program is not an executable file: '{name}'"), None),
             Err(_) => match self.may_create {
@@ -162,18 +166,8 @@ impl Checker<'_> {
     }
 
     fn note_program(&mut self, name: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        let Some(paths) = std::env::var_os("PATH") else {
-            return;
-        };
-        let found = std::env::split_paths(&paths)
-            .map(|dir| self.start.join(dir).join(name))
-            .find(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            });
-        if let Some(path) = found {
-            if let Ok(real) = path.canonicalize() {
+        if let Some(path) = platform::find_program(&self.start, name) {
+            if let Ok(real) = crate::platform::canonicalize(&path) {
                 if !self.seen.iter().any(|(seen, _)| *seen == path) {
                     self.seen.push((path, real));
                 }
@@ -183,7 +177,7 @@ impl Checker<'_> {
 
     /// Is this file made by an earlier step? If GiCo cannot vouch for its
     /// contents, running it needs confirmation.
-    fn runs_new_file(&mut self, word: &Word) -> bool {
+    pub(super) fn runs_new_file(&mut self, word: &Word) -> bool {
         let Some(made) = self.path(word).and_then(|path| self.created_at(&path)) else {
             return false;
         };

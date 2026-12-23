@@ -1,6 +1,14 @@
 //! What GiCo knows about programs, their options and paths.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
+
+pub(super) use crate::platform::{
+    is_device, is_same_place, is_system_dir, is_system_file, normalize, place_key, reaches,
+    real_path,
+};
+use crate::platform::{System, SYSTEM};
+
+pub(super) use crate::verify::shared::{has, CONFIRM_WORDS, REBUILDABLE};
 
 use super::lexer::{is_env_assignment, Word};
 use super::parser::{parse, simple_commands, Node, Simple};
@@ -66,61 +74,18 @@ const WRAPPERS: &[(&str, &[&str], usize)] = &[
     ("chroot", &[], 1),
 ];
 
-/// Commands that destroy something other than a named file. Every word must
-/// appear among the arguments.
-pub(super) const CONFIRM_WORDS: &[(&str, &[&str])] = &[
-    ("docker", &["prune"]),
-    ("docker", &["volume", "rm"]),
-    ("docker", &["down", "-v"]),
-    ("docker", &["down", "--volumes"]),
-    ("podman", &["prune"]),
-    ("podman", &["volume", "rm"]),
-    ("kubectl", &["delete"]),
-    ("terraform", &["destroy"]),
-    ("rsync", &["--delete"]),
-    ("crontab", &["-r"]),
-    ("npm", &["publish"]),
-    ("npm", &["unpublish"]),
-    ("cargo", &["publish"]),
-    ("gh", &["repo", "delete"]),
-    ("gh", &["release", "delete"]),
-    ("userdel", &[]),
-    ("deluser", &[]),
-    ("groupdel", &[]),
-    ("delgroup", &[]),
-    ("dropdb", &[]),
-    ("fdisk", &[]),
-    ("sfdisk", &[]),
-    ("cfdisk", &[]),
-    ("sgdisk", &[]),
-    ("parted", &[]),
-    ("cryptsetup", &["luksFormat"]),
-];
-
-/// Folders a build or a test run recreates.
-pub(super) const REBUILDABLE: &[&str] = &[
-    "build",
-    "dist",
-    "target",
-    "node_modules",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".tox",
-    ".next",
-    ".nuxt",
-    ".parcel-cache",
-    ".turbo",
-    "coverage",
-    "htmlcov",
-    "cmake-build-debug",
-    "cmake-build-release",
-];
-
-const SYSTEM_DIRS: &[&str] = &[
-    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/media", "/mnt",
-    "/opt", "/proc", "/root", "/run", "/sbin", "/snap", "/srv", "/sys", "/usr", "/var", "/var/lib",
+/// The same for programs that only macOS has, or that work differently there.
+const MACOS_WRAPPERS: &[(&str, &[&str], usize)] = &[
+    ("caffeinate", &["-t", "-w"], 0),
+    ("arch", &["-arch", "-d", "-e"], 0),
+    ("xcrun", &["-sdk", "--sdk", "-toolchain", "--toolchain"], 0),
+    ("sandbox-exec", &["-f", "-n", "-p", "-D"], 0),
+    ("script", &["-t", "-T"], 1),
+    (
+        "xargs",
+        &["-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s"],
+        0,
+    ),
 ];
 
 /// Variables the shell sets itself, so their value is unknown here.
@@ -199,6 +164,12 @@ pub(super) fn usage(program: &str) -> Usage {
             &[],
             &[],
         ),
+        "stat" if SYSTEM == System::MacOs => of(
+            Inputs,
+            &["-f", "-t", "-c", "--format", "--printf"],
+            &[],
+            &[],
+        ),
         "stat" => of(Inputs, &["-c", "--format", "--printf"], &[], &[]),
         "diff" | "cmp" | "comm" => of(Inputs, &["-U", "-C", "-I", "-x", "-n"], &[], &[]),
         "cat" | "tac" | "rev" | "less" | "more" | "bat" | "batcat" | "wc" | "strings" | "file"
@@ -232,7 +203,7 @@ pub(super) fn usage(program: &str) -> Usage {
             &["-f", "--file"],
             &[],
         ),
-        "sed" => of(
+        "sed" | "gsed" => of(
             TextThenInputs,
             &["-e", "--expression", "-l"],
             &["-f", "--file"],
@@ -377,6 +348,11 @@ pub(super) fn base_name(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
+/// The name GiCo knows a program by, without its folder.
+pub(super) fn program_name(program: &str) -> String {
+    crate::platform::program_name(base_name(program))
+}
+
 /// The command behind `sudo`, `env`, `nohup` and similar wrappers.
 #[derive(Default)]
 pub(super) struct Unwrapped {
@@ -390,8 +366,15 @@ pub(super) fn unwrap(words: &[Word]) -> Unwrapped {
     let mut found = Unwrapped::default();
     let mut words = words;
     while let Some(first) = words.first() {
-        let name = base_name(&first.text()).to_owned();
-        let Some((_, value_options, operands)) = WRAPPERS.iter().find(|(w, ..)| *w == name) else {
+        let name = program_name(&first.text());
+        let own = if SYSTEM == System::MacOs {
+            MACOS_WRAPPERS
+        } else {
+            &[]
+        };
+        let Some((_, value_options, operands)) =
+            own.iter().chain(WRAPPERS).find(|(w, ..)| *w == name)
+        else {
             break;
         };
         let mut i = 1;
@@ -446,7 +429,7 @@ pub(super) fn is_download(command: &Simple, depth: usize) -> bool {
     let words = unwrap(&command.words).words;
     words
         .first()
-        .is_some_and(|w| DOWNLOADERS.contains(&base_name(&w.text())))
+        .is_some_and(|w| DOWNLOADERS.contains(&program_name(&w.text()).as_str()))
         || command.words.iter().any(|w| downloads(w, depth))
 }
 
@@ -464,71 +447,8 @@ pub(super) fn nodes_download(nodes: &[Node], depth: usize) -> bool {
     commands.iter().any(|c| is_download(c, depth))
 }
 
-/// Resolve `.` and `..` without touching the filesystem.
-pub(super) fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::from("/");
-    for part in path.components() {
-        match part {
-            Component::Normal(name) => out.push(name),
-            Component::ParentDir => {
-                out.pop();
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 pub(super) fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute())
-}
-
-/// A folder the system needs, or one that holds every home folder.
-pub(super) fn is_system_dir(path: &Path) -> bool {
-    SYSTEM_DIRS.iter().any(|dir| path == Path::new(dir))
-        || path
-            .parent()
-            .is_some_and(|p| p == Path::new("/usr") || p == Path::new("/home"))
-        || ["/boot", "/dev", "/proc", "/sys"]
-            .iter()
-            .any(|dir| path.starts_with(dir) && !path.starts_with("/dev/shm/"))
-}
-
-/// The home folder, or anything above it.
-pub(super) fn is_home(path: &Path) -> bool {
-    home().is_some_and(|home| {
-        normalize(&home).starts_with(path)
-            || home.canonicalize().is_ok_and(|home| home.starts_with(path))
-    })
-}
-
-pub(super) fn is_system_file(path: &Path) -> bool {
-    [
-        "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var",
-    ]
-    .iter()
-    .any(|dir| path.starts_with(dir))
-}
-
-/// Writing here goes to hardware instead of a file.
-pub(super) fn is_device(path: &Path) -> bool {
-    let device = |path: &Path| {
-        path.starts_with("/dev")
-            && path != Path::new("/dev")
-            && !["null", "zero", "full", "tty", "stdin", "stdout", "stderr"]
-                .iter()
-                .any(|name| path == Path::new("/dev").join(name))
-            && !["/dev/fd", "/dev/pts", "/dev/shm"]
-                .iter()
-                .any(|dir| path.starts_with(dir))
-    };
-    let plain = normalize(path);
-    if plain.starts_with("/dev") {
-        return device(&plain);
-    }
-    path.canonicalize().is_ok_and(|real| device(&real))
+    crate::platform::home().ok()
 }
 
 pub(super) fn is_remote(text: &str) -> bool {
@@ -565,9 +485,21 @@ pub(super) const FIND_FILTERS: &[&str] = &[
 
 /// The folders `find` searches, and the tests and actions after them.
 pub(super) fn find_starts(args: &[Word]) -> (Vec<Word>, &[Word]) {
+    // `-E`, `-X`, `-d`, `-s` and `-x` exist on macOS, also in one word.
+    let letters = if SYSTEM == System::MacOs {
+        "HLPEXdsx"
+    } else {
+        "HLP"
+    };
     let options = args
         .iter()
-        .take_while(|w| matches!(w.text().as_str(), "-H" | "-L" | "-P"))
+        .take_while(|w| {
+            let text = w.text();
+            let one = text.len() == 2 || SYSTEM == System::MacOs && text.len() > 2;
+            one && text
+                .strip_prefix('-')
+                .is_some_and(|rest| rest.chars().all(|c| letters.contains(c)))
+        })
         .count();
     let args = &args[options..];
     let count = args
@@ -592,18 +524,6 @@ pub(super) fn options(args: &[Word]) -> (Vec<String>, Vec<&Word>) {
         args[..end].iter().partition(|w| w.is_flag());
     operands.extend(args.iter().skip(end + 1));
     (flags.iter().map(|w| w.text()).collect(), operands)
-}
-
-/// Is an option given, alone, in a group like `-rf`, or shortened (`--recurs`)?
-pub(super) fn has(flags: &[String], short: char, long: &str) -> bool {
-    flags.iter().any(|flag| {
-        if flag.starts_with("--") {
-            let flag = flag.split('=').next().unwrap_or(flag);
-            flag.len() > 3 && long.starts_with(flag)
-        } else {
-            flag[1..].contains(short)
-        }
-    })
 }
 
 /// The file name a downloader or `git clone` derives from a URL.

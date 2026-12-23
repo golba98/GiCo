@@ -9,7 +9,7 @@ use gico::harness::{Harness, InterruptGuard, OpKind, OpOutcome};
 use gico::llm::{Backend, LlmClient};
 use gico::shell::Shell;
 use gico::verify::{self, Verdict};
-use gico::{interact, ui};
+use gico::{interact, platform, ui};
 
 use super::report::print_context;
 use super::{io_error, Cli};
@@ -98,6 +98,7 @@ pub(crate) fn run_request(
     cli: &Cli,
     client: LlmClient,
 ) -> ExitCode {
+    gico::platform::prepare_input();
     let _interrupts = match InterruptGuard::install() {
         Ok(guard) => guard,
         Err(error) => return io_error("install cancellation handler", error),
@@ -108,12 +109,14 @@ pub(crate) fn run_request(
         client,
         loading_checked: Default::default(),
     };
+    // PowerShell takes a moment to start.
+    gico::verify::prepare();
     let mut harness = Harness::new(5);
     harness.enable_interrupts();
     let code = run_pipeline(&generator, request, &mut harness);
     if code == 0
         && generator.client.backend == Backend::Ollama
-        && cli.cd_hook_dir.is_some()
+        && cli.handoff().is_some()
         && std::io::stdin().is_terminal()
         && std::env::var_os("GICO_TERMINAL").is_some()
         && !harness
@@ -121,12 +124,12 @@ pub(crate) fn run_request(
             .iter()
             .any(|op| matches!(op.outcome, OpOutcome::Cancelled))
     {
-        if let Ok(exe) = std::env::current_exe() {
-            let mut warm = std::process::Command::new(exe);
-            if let Some(path) = &cli.config {
-                warm.arg("--config").arg(path);
-            }
-            warm.args([
+        let mut options: Vec<std::ffi::OsString> = Vec::new();
+        if let Some(path) = &cli.config {
+            options.extend(["--config".into(), path.into()]);
+        }
+        options.extend(
+            [
                 "--model",
                 &generator.client.model,
                 "--backend",
@@ -137,13 +140,10 @@ pub(crate) fn run_request(
                 },
                 "--endpoint",
                 &generator.client.endpoint,
-                "preload",
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-            let _ = warm.spawn();
-        }
+            ]
+            .map(Into::into),
+        );
+        let _ = super::background_preload(&options);
     }
     if cli.verbose || cli.debug {
         for op in harness.ops() {
@@ -291,10 +291,7 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
             harness,
             &raw,
             request,
-            format!(
-                "cd {}",
-                gico::context::fs::shell_quote(&target.to_string_lossy())
-            ),
+            gico::write::go_to(&target.to_string_lossy()),
             None,
         ))
     } else {
@@ -377,7 +374,7 @@ fn run_pipeline(generator: &Generator<'_>, request: &str, harness: &mut Harness)
             )
         }
     };
-    if cli.cd_hook_dir.is_none()
+    if cli.handoff().is_none()
         && gico::intent::classify_str(request) == gico::intent::Intent::NavigateDir
         && gico::verify::navigation_target(&candidate.command, workdir).is_some()
         && candidate.report.verdict() != Verdict::Blocked
@@ -546,7 +543,7 @@ fn interact_request(
                         }
                     };
                 drop(raw_guard);
-                if approved.is_navigation() && generator.cli.cd_hook_dir.is_none() {
+                if approved.is_navigation() && generator.cli.handoff().is_none() {
                     println!(
                         "Copy {} into your shell, or let GiCo do it with gico setup --{}.",
                         candidate.command,
@@ -559,7 +556,7 @@ fn interact_request(
                     std::time::Duration::from_secs(generator.cli.exec_timeout.unwrap_or(0));
                 let started = std::time::Instant::now();
                 let outcome =
-                    approved.dispatch(generator.cli.cd_hook_dir.as_deref(), &cancel, timeout);
+                    approved.dispatch(generator.cli.handoff().as_deref(), &cancel, timeout);
                 let elapsed = started.elapsed().as_millis();
                 match outcome {
                     Ok(Dispatch::Navigation) => {
@@ -578,7 +575,7 @@ fn interact_request(
                                 OpOutcome::Interrupted("timed out".into()),
                                 "timed out (exit 124)".to_string(),
                             )
-                        } else if outcome.cancelled || outcome.signal == Some(libc::SIGINT) {
+                        } else if outcome.interrupted() {
                             let recorded = if outcome.started {
                                 OpOutcome::Interrupted("cancelled".into())
                             } else {
@@ -671,7 +668,11 @@ fn interact_request(
                         Err(error) => return io_error("refresh evidence after failure", error),
                     };
                     let mut corrected = None;
-                    let ask = runtime_failures <= 2;
+                    // On Windows a command writes to the console itself. Without
+                    // its errors a correction would be a guess, so the user says
+                    // what went wrong.
+                    let unseen = platform::SYSTEM == platform::System::Windows;
+                    let ask = runtime_failures <= 2 && !unseen;
                     if ask {
                         let _raw_mode = match interact::enable_raw_mode() {
                             Ok(guard) => guard,
@@ -708,9 +709,11 @@ fn interact_request(
                             &raw,
                             request,
                             previous,
-                            Some(
-                                format!("Previous run {} · No verified correction. Use r refine, e edit, or c cancel.", failure.summary),
-                            ),
+                            Some(if unseen {
+                                format!("Previous run {} · Press r and say what went wrong, e to edit, or c to cancel.", failure.summary)
+                            } else {
+                                format!("Previous run {} · No verified correction. Use r refine, e edit, or c cancel.", failure.summary)
+                            }),
                         );
                         blocked.report.issues.push(verify::Issue {
                             severity: verify::Severity::Error,

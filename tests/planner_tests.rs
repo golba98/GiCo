@@ -1,11 +1,14 @@
 //! Deterministic command-planning + intent-aware validation regression tests.
 
+mod support;
+
 use std::path::Path;
 
 use gico::context::{ContextEngine, EngineConfig};
 use gico::intent::{self, Intent};
 use gico::plan;
 use gico::verify::{self, Verdict};
+use support::pick;
 
 fn engine() -> ContextEngine {
     ContextEngine::new(EngineConfig {
@@ -40,7 +43,12 @@ fn cmake_unconfigured_build_and_run_uses_declared_target() {
     write(tmp.path(), "main.cpp", "int main(){}");
     let p = plan_in(tmp.path(), "compile and run this C++ project").expect("plan");
     assert_eq!(
-        p.command, "cmake -S . -B build && cmake --build build && ./build/myapp",
+        p.command,
+        pick(
+            "cmake -S . -B build && cmake --build build && ./build/myapp",
+            // Visual Studio puts each kind of build in a folder of its own.
+            r"cmake -S . -B build; if ($?) { cmake --build build; if ($?) { .\build\Debug\myapp.exe } }"
+        ),
         "got: {}",
         p.command
     );
@@ -58,16 +66,14 @@ fn cmake_configured_build_dir_is_reused() {
     write(tmp.path(), "main.cpp", "int main(){}");
     // existing configured build tree with the built executable
     write(tmp.path(), "build/CMakeCache.txt", "# cache");
-    let exe = tmp.path().join("build/myapp");
-    std::fs::write(&exe, "binary").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    support::make_program(tmp.path(), "build/myapp");
     let p = plan_in(tmp.path(), "compile and run this C++ project").expect("plan");
     assert_eq!(
-        p.command, "cmake --build build && ./build/myapp",
+        p.command,
+        pick(
+            "cmake --build build && ./build/myapp",
+            r"cmake --build build; if ($?) { .\build\myapp.exe }"
+        ),
         "got: {}",
         p.command
     );
@@ -83,7 +89,11 @@ fn cmake_library_only_project_builds_but_explains_no_run() {
     );
     write(tmp.path(), "lib.cpp", "int f(){}");
     let p = plan_in(tmp.path(), "compile and run this C++ project").expect("plan");
-    assert_eq!(p.command, "cmake -S . -B build && cmake --build build");
+    let build = pick(
+        "cmake -S . -B build && cmake --build build",
+        "cmake -S . -B build; if ($?) { cmake --build build }",
+    );
+    assert_eq!(p.command, build);
     let note = p.note.expect("library-only note");
     assert!(note.contains("no executable target"), "{note}");
 }
@@ -98,7 +108,8 @@ fn cmake_build_only_request_does_not_append_run() {
     );
     write(tmp.path(), "main.cpp", "int main(){}");
     let p = plan_in(tmp.path(), "build this project").unwrap();
-    assert_eq!(p.command, "cmake -S . -B build && cmake --build build");
+    let steps = ["cmake -S . -B build", "cmake --build build"];
+    assert_eq!(p.command, support::steps(&steps));
 }
 
 #[test]
@@ -140,7 +151,7 @@ fn cargo_build_and_run() {
     );
     write(tmp.path(), "src/main.rs", "fn main(){}");
     let p = plan_in(tmp.path(), "compile and run this rust project").unwrap();
-    assert_eq!(p.command, "cargo build && cargo run");
+    assert_eq!(p.command, support::steps(&["cargo build", "cargo run"]));
 }
 
 #[test]
@@ -153,7 +164,7 @@ fn make_build_and_run_uses_run_target() {
     );
     write(tmp.path(), "main.c", "int main(){}");
     let p = plan_in(tmp.path(), "build and run this project").unwrap();
-    assert_eq!(p.command, "make && make run");
+    assert_eq!(p.command, support::steps(&["make", "make run"]));
 }
 
 #[test]
@@ -166,7 +177,7 @@ fn npm_build_and_run() {
     );
     write(tmp.path(), "package-lock.json", "{}");
     let p = plan_in(tmp.path(), "build and run this project").unwrap();
-    assert_eq!(p.command, "npm run build && npm start");
+    assert_eq!(p.command, support::steps(&["npm run build", "npm start"]));
 }
 
 #[test]
@@ -175,7 +186,7 @@ fn python_run_uses_real_entrypoint() {
     write(tmp.path(), "requirements.txt", "requests\n");
     write(tmp.path(), "main.py", "print(1)");
     let p = plan_in(tmp.path(), "run this python project").unwrap();
-    assert_eq!(p.command, "python3 main.py");
+    assert_eq!(p.command, pick("python3 main.py", "python main.py"));
 }
 
 #[test]
@@ -184,7 +195,13 @@ fn plain_cpp_fallback_still_works() {
     write(tmp.path(), "main.cpp", "int main(){}");
     write(tmp.path(), "Wallet.cpp", "// w");
     let p = plan_in(tmp.path(), "compile and run this C++ project").unwrap();
-    assert_eq!(p.command, "g++ *.cpp -o output && ./output");
+    assert_eq!(
+        p.command,
+        pick(
+            "g++ *.cpp -o output && ./output",
+            r"g++ (Get-ChildItem -Filter *.cpp).FullName -o output.exe; if ($?) { .\output }"
+        )
+    );
 }
 
 #[test]
@@ -204,7 +221,9 @@ fn cd_command_is_rejected_for_build_request() {
     );
     assert_eq!(issues.len(), 1);
     assert!(
-        issues[0].message.contains("irrelevant"),
+        issues[0]
+            .message
+            .contains(pick("irrelevant", "does not address the request")),
         "{:?}",
         issues[0].message
     );
@@ -212,7 +231,7 @@ fn cd_command_is_rejected_for_build_request() {
 
 #[test]
 fn bare_shell_is_rejected_for_build_request() {
-    let issues = verify::intent_issues("compile and run this C++ project", "sh");
+    let issues = verify::intent_issues("compile and run this C++ project", pick("sh", "pwsh"));
     assert!(!issues.is_empty());
     assert!(issues[0].message.contains("irrelevant"));
 }
@@ -231,12 +250,18 @@ fn unrelated_command_is_rejected_for_build_request() {
 fn proper_build_command_passes_intent_check() {
     assert!(verify::intent_issues(
         "compile and run this C++ project",
-        "cmake -S . -B build && cmake --build build && ./build/it-pixel-cli"
+        pick(
+            "cmake -S . -B build && cmake --build build && ./build/it-pixel-cli",
+            r"cmake -S . -B build; cmake --build build; .\build\it-pixel-cli"
+        )
     )
     .is_empty());
     assert!(verify::intent_issues(
         "compile and run this C++ project",
-        "g++ *.cpp -o output && ./output"
+        pick(
+            "g++ *.cpp -o output && ./output",
+            r"g++ a.cpp -o output; .\output"
+        )
     )
     .is_empty());
 }

@@ -7,22 +7,19 @@ use std::time::{Duration, Instant};
 
 use crate::context::RawScan;
 use crate::intent::{self, Intent};
+use crate::platform::{self, comparable, System, SYSTEM};
 use crate::verify::{self, Issue, Report, Severity, Verdict};
 use crate::{discovery::Reply, plan};
 
 use super::{ApprovalPolicy, CancelToken, ExecOutcome, Harness, OpKind, OpOutcome};
 
+/// A folder stays the same one when files in it change.
 #[derive(PartialEq)]
-struct FileIdentity(u64, u64, Option<(u64, i64, i64)>);
+struct FileIdentity(platform::FileId, Option<(u64, (i64, i64))>);
 fn fingerprint(path: &Path) -> Option<FileIdentity> {
-    use std::os::unix::fs::MetadataExt;
-    let md = path.metadata().ok()?;
-    Some(FileIdentity(
-        md.dev(),
-        md.ino(),
-        md.is_file()
-            .then(|| (md.len(), md.ctime(), md.ctime_nsec())),
-    ))
+    let state = platform::file_state(path).ok()?;
+    let contents = state.is_file.then_some((state.len, state.changed));
+    Some(FileIdentity(state.id, contents))
 }
 
 pub struct Candidate {
@@ -83,10 +80,8 @@ impl ApprovedOperation {
     ) -> io::Result<Dispatch> {
         match self.operation {
             Operation::Argv(argv) => {
-                let mut builder = std::process::Command::new(&argv[0]);
-                builder.args(&argv[1..]);
                 let ready = self.readiness;
-                super::process::exec_process(builder, &self.cwd, cancel, timeout, ready, false)
+                super::process::exec_program(&argv, &self.cwd, cancel, timeout, ready)
                     .map(Dispatch::Shell)
             }
             Operation::Shell(command) => {
@@ -119,27 +114,18 @@ impl ApprovedOperation {
 }
 
 fn write_navigation(dir: &Path, target: &Path) -> io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-
-    let metadata = std::fs::symlink_metadata(dir)?;
-    if !dir.is_absolute()
-        || !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o077 != 0
-    {
+    if SYSTEM == System::Windows {
+        // The hook for PowerShell only says where the folder should be.
+        platform::create_private_dir(dir)?;
+    }
+    if !dir.is_absolute() || !platform::is_private_dir(dir)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "invalid private navigation directory",
         ));
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join("target"))?;
-    file.write_all(target.as_os_str().as_bytes())?;
+    let mut file = platform::create_private(&dir.join("target"))?;
+    file.write_all(&platform::path_bytes(target)?)?;
     file.write_all(&[0])?;
     Ok(())
 }
@@ -238,12 +224,11 @@ pub fn verify_candidate(
     } else {
         let mut paths = verify::existing_paths(&command, cwd);
         if let crate::launch::Resolution::Resolved(target) = &launch {
-            paths.extend(
-                target
-                    .evidence
-                    .iter()
-                    .filter_map(|p| p.canonicalize().ok().map(|r| (p.clone(), r))),
-            );
+            paths.extend(target.evidence.iter().filter_map(|p| {
+                crate::platform::canonicalize(p)
+                    .ok()
+                    .map(|r| (p.clone(), r))
+            }));
         }
         if matches!(
             intent,
@@ -271,7 +256,7 @@ pub fn verify_candidate(
                 )
             {
                 let path = cwd.join(rel);
-                if let Ok(resolved) = path.canonicalize() {
+                if let Ok(resolved) = crate::platform::canonicalize(&path) {
                     paths.push((path, resolved));
                 }
             }
@@ -376,7 +361,7 @@ pub fn authorize(
         return Err("approval unavailable".into());
     }
     for (path, resolved, identity) in &candidate.paths {
-        if path.canonicalize().as_ref().ok() != Some(resolved)
+        if crate::platform::canonicalize(path).as_ref().ok() != Some(resolved)
             || fingerprint(path).as_ref() != Some(identity)
         {
             let message = format!("input path changed or does not exist: '{}'", path.display());
@@ -395,7 +380,7 @@ pub fn authorize(
             .find(|target| target.command() == *command)
         {
             for path in target.evidence {
-                if let Ok(resolved) = path.canonicalize() {
+                if let Ok(resolved) = crate::platform::canonicalize(&path) {
                     if let Some(id) = fingerprint(&resolved) {
                         verified.paths.push((path, resolved, id));
                     }
@@ -442,6 +427,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
     let lower = request.to_lowercase();
     let words: Vec<_> = lower.split_whitespace().collect();
     let has = |word: &str| words.contains(&word);
+    let names = |path: &str| comparable(request).contains(&*comparable(path));
     // Stream operations need an actual input. A demonstrative alone cannot
     // identify a file or authorize substituting a directory listing.
     let stream = words
@@ -454,7 +440,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
                 "values" | "rows" | "records" | "lines" | "numbers"
             )
     });
-    let operands = shlex::split(request.trim_end_matches('?')).unwrap_or_default();
+    let operands = crate::platform::words(request.trim_end_matches('?')).unwrap_or_default();
     if stream
         && reference
         && !request.contains(':')
@@ -463,7 +449,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
             entry.kind != crate::context::fs::FileKind::Directory
                 && operands
                     .iter()
-                    .any(|w| w.trim_start_matches("./") == entry.path)
+                    .any(|w| comparable(w.trim_start_matches("./")) == comparable(&entry.path))
         })
     {
         return Some("Which file or values should I use as the input?".into());
@@ -471,8 +457,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
     if intent::classify(request, raw) == Intent::GitLog && raw.git.branch.is_none() {
         return Some("Which repository should I use? There is no Git history here.".into());
     }
-    if (has("attach") || has("attached")) && raw.entries.iter().all(|e| !request.contains(&e.path))
-    {
+    if (has("attach") || has("attached")) && raw.entries.iter().all(|e| !names(&e.path)) {
         return Some(
             "Which file should I read? Provide the missing attachment or its path.".into(),
         );
@@ -487,12 +472,7 @@ fn missing_choice(raw: &RawScan, request: &str) -> Option<String> {
     }
     if has("previous")
         && (has("compare") || has("difference"))
-        && raw
-            .entries
-            .iter()
-            .filter(|e| request.contains(&e.path))
-            .count()
-            < 2
+        && raw.entries.iter().filter(|e| names(&e.path)).count() < 2
     {
         return Some("Which previous result or file should I compare with this one?".into());
     }
@@ -668,7 +648,7 @@ pub fn generate_candidate(
                     verify_candidate(harness, raw, request, target.command(), Some(label));
                 candidate.readiness = launch_readiness(target.role, target.executable, request);
                 for path in target.evidence {
-                    if let Ok(resolved) = path.canonicalize() {
+                    if let Ok(resolved) = crate::platform::canonicalize(&path) {
                         if let Some(id) = fingerprint(&resolved) {
                             candidate.paths.push((path, resolved, id));
                         }
@@ -682,11 +662,7 @@ pub fn generate_candidate(
                 (OpOutcome::Ok, Preparation::Candidate(candidate))
             }
             Ok(Reply::Argv(argv)) => {
-                let command = argv
-                    .iter()
-                    .map(|a| crate::context::fs::shell_quote(a))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let command = crate::write::program(&argv);
                 let mut candidate = verify_candidate(harness, raw, request, command, None);
                 candidate.argv = Some(argv);
                 (OpOutcome::Ok, Preparation::Candidate(candidate))

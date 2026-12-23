@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.5.0 - 2026-12-22
+
+GiCo now runs on macOS and, as a **beta**, on Windows. Nothing changes on Linux apart
+from the two fixes below.
+
+### Added: macOS
+
+- Ready-made programs for Apple Silicon and Intel.
+- The commands GiCo writes work with the tools of macOS, for example for the largest
+  files, ports, memory and recent errors, and Homebrew installs packages.
+- The checker knows the system folders of macOS under all of their names, that the disk
+  ignores case, and programs such as `caffeinate`, `osascript`, `diskutil` and
+  `defaults`.
+- The OpenAI key is kept in the Keychain.
+- `gico setup --bash` uses the startup file that Bash reads on macOS.
+
+### Added: Windows (beta)
+
+- Ready-made programs for x64 and ARM. They need PowerShell 7 or Windows PowerShell 5.1,
+  and no WSL, Git Bash or Cygwin.
+- GiCo writes, checks and runs PowerShell. Each command is read by PowerShell's own
+  parser, and everything GiCo does not know needs a typed `yes`.
+- `gico setup --powershell`, `gico init-powershell` and completions for PowerShell.
+- The OpenAI key is kept in the Credential Manager.
+- Projects with Visual Studio builds of CMake, .NET, `gradlew.bat` and `mvnw.cmd`.
+- GiCo cannot read the errors of a command there. After a failure it shows the exit code
+  and asks what went wrong.
+
+### Fixed on every system
+
+- `mv -t FOLDER ~` moves your home folder and was called valid. It is blocked now.
+- `jq --arg NAME VALUE`, which GiCo writes itself, was blocked.
+
 ## 0.4.0 - 2026-12-22
 
 This release covers everything since 0.1.2. Versions 0.2.0 and 0.3.0 were never

@@ -1,11 +1,7 @@
 //! Aggregate Responses usage. Contains only counters; never stores prompts or credentials.
-use crate::{config, responses::Usage};
+use crate::{config, platform, responses::Usage};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs, io,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::PathBuf,
-};
+use std::{fs, io, path::PathBuf};
 
 #[derive(Default, Deserialize, Serialize)]
 pub struct Totals {
@@ -20,11 +16,7 @@ pub struct Totals {
 }
 
 fn path() -> io::Result<PathBuf> {
-    Ok(std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|v| v.is_absolute())
-        .unwrap_or(config::home()?.join(".local/share"))
-        .join("gico/openai-usage.json"))
+    Ok(platform::data_dir()?.join("openai-usage.json"))
 }
 pub fn read() -> io::Result<Totals> {
     match fs::read(path()?) {
@@ -38,17 +30,8 @@ pub fn record(current: &Usage) -> io::Result<()> {
         return Ok(());
     }
     let p = path()?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(p.parent().expect("usage directory"))?;
-    let lock = fs::OpenOptions::new()
-        .mode(0o600)
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(p.with_extension("lock"))?;
+    platform::create_private_dir(p.parent().expect("usage directory"))?;
+    let lock = platform::open_private(&p.with_extension("lock"))?;
     lock.lock()?;
     let mut total = read()?;
     total.responses_requests += u64::from(current.attempts);

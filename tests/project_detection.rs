@@ -1,6 +1,8 @@
 //! Project detection tests: C/C++, Make, CMake, Cargo, npm/pnpm/yarn/bun,
 //! Go, Python, empty dirs, and build-command prioritization.
 
+mod support;
+
 use std::path::Path;
 
 use gico::context::{ContextEngine, EngineConfig};
@@ -166,7 +168,10 @@ fn python_project_run_command_uses_real_file() {
     write(tmp.path(), "util.py", "x=1");
     let p = project(tmp.path()).unwrap();
     assert_eq!(p.kind, "Python");
-    assert_eq!(p.run_command.as_deref(), Some("python3 main.py"));
+    assert_eq!(
+        p.run_command.as_deref(),
+        Some(support::pick("python3 main.py", "python main.py"))
+    );
 }
 
 #[test]
@@ -174,7 +179,10 @@ fn python_single_file_run_command() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "script.py", "print(1)");
     let p = project(tmp.path()).unwrap();
-    assert_eq!(p.run_command.as_deref(), Some("python3 script.py"));
+    assert_eq!(
+        p.run_command.as_deref(),
+        Some(support::pick("python3 script.py", "python script.py"))
+    );
 }
 
 #[test]

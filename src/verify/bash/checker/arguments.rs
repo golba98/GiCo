@@ -3,11 +3,16 @@
 use std::path::PathBuf;
 
 use super::{Checker, Origin, Stdin};
-use crate::verify::lexer::{is_env_assignment, unknown, Word};
-use crate::verify::programs::{
-    code_source, find_starts, has, home, is_remote, normalize, options, url_name, usage, Code,
-    Operands,
+use crate::verify::bash::lexer::{is_env_assignment, unknown, Word};
+use crate::verify::bash::programs::{
+    code_source, find_starts, has, home, is_remote, is_same_place, options, place_key, url_name,
+    usage, Code, Operands,
 };
+
+/// `-i`, also after other options as in `-Ei`, with nothing behind it.
+pub(super) fn in_place_word(text: &str) -> bool {
+    text.len() > 1 && !text.starts_with("--") && text.starts_with('-') && text.ends_with('i')
+}
 
 impl Checker<'_> {
     fn change_dir(&mut self, args: &[Word]) {
@@ -21,7 +26,8 @@ impl Checker<'_> {
         self.scope.cwd = None;
         let Some(path) = path else { return };
         if path.is_dir() {
-            let same = path.canonicalize().ok() == self.start.canonicalize().ok();
+            let same = crate::platform::canonicalize(&path).ok()
+                == crate::platform::canonicalize(&self.start).ok();
             if same && self.steps == 1 {
                 self.warn(
                     format!("'cd {text}' has no effect: already in that directory (and a subprocess cannot change your shell's directory)"),
@@ -117,6 +123,21 @@ impl Checker<'_> {
                 continue;
             }
             after_flag = true;
+            if name == "jq" && matches!(text.as_str(), "--arg" | "--argjson") {
+                i += 2; // A name and its value.
+                continue;
+            }
+            if name == "jq" && matches!(text.as_str(), "--slurpfile" | "--rawfile") {
+                if let Some(file) = args.get(i + 1) {
+                    self.require(file, true);
+                }
+                i += 2;
+                continue;
+            }
+            if name == "sed" && in_place_word(&text) && self.sed_is_from_macos() {
+                i += 1; // The ending of the backup file.
+                continue;
+            }
             let (flag, attached) = match text.split_once('=') {
                 Some((flag, _)) if text.starts_with("--") => {
                     (flag.to_owned(), word.strip_prefix(&format!("{flag}=")))
@@ -180,7 +201,7 @@ impl Checker<'_> {
                 }
                 if name == "chmod" {
                     for path in self.paths(&operands) {
-                        self.executable.insert(normalize(&path));
+                        self.executable.insert(place_key(&path));
                     }
                 }
             }
@@ -325,7 +346,14 @@ impl Checker<'_> {
             let copies_folder = operands
                 .iter()
                 .any(|source| self.path(source).is_some_and(|path| path.is_dir()));
-            self.write(&into, !keeps, origin);
+            // `mv a.txt A.txt` only changes the name if the disk ignores case.
+            let renames = name == "mv"
+                && operands.iter().any(|source| {
+                    self.path(source)
+                        .zip(destination.as_ref())
+                        .is_some_and(|(from, to)| from != *to && is_same_place(&from, to))
+                });
+            self.write(&into, !keeps && !renames, origin);
             if let Some(path) = destination.filter(|_| copies_folder || network) {
                 self.create(&path, origin, true);
             }

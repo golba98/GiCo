@@ -1,4 +1,5 @@
 //! Shared provider settings and atomic, private persistence.
+use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -51,31 +52,19 @@ impl Default for Config {
     }
 }
 
-pub fn home() -> io::Result<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| io::Error::other("HOME must be an absolute path"))
-}
-
 pub fn path() -> io::Result<PathBuf> {
-    Ok(home()?.join(".config/gico/config.toml"))
+    Ok(platform::config_dir()?.join("config.toml"))
 }
 
 pub fn private_write(path: &Path, data: &[u8]) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent directory"))?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(parent)?;
+    platform::create_private_dir(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    Ok(())
+    platform::replace(tmp, path)
 }
 
 impl Config {

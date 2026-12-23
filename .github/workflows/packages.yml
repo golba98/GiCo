@@ -1,0 +1,153 @@
+name: Packages
+
+# Builds the files of a release. `release.yml` calls this. A pull request that
+# changes how it is done runs it too, so that it does not fail first on a tag.
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - ".github/**"
+      - "packaging/**"
+      - "Cargo.toml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Package ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linked statically, so the program does not depend on the distribution.
+          - { name: gico-linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { name: gico-linux-aarch64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: gico-macos-x86_64, os: macos-15-intel, target: x86_64-apple-darwin }
+          - { name: gico-macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: gico-windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, flags: -C target-feature=+crt-static }
+          - { name: gico-windows-aarch64, os: windows-11-arm, target: aarch64-pc-windows-msvc, flags: -C target-feature=+crt-static }
+    env:
+      TARGET: ${{ matrix.target }}
+      NAME: ${{ matrix.name }}
+      # With Microsoft's C runtime inside, the program needs no extra download.
+      RUSTFLAGS: ${{ matrix.flags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+      - name: Install the musl C compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools
+      - name: Find PowerShell
+        if: runner.os != 'Windows'
+        run: echo "GICO_PWSH=$(command -v pwsh)" >> "$GITHUB_ENV"
+      - name: Tests
+        run: cargo test --locked --no-fail-fast --target "$TARGET"
+      - name: Build
+        run: cargo build --locked --release --target "$TARGET" --bin gico
+      - name: It must run on a computer without developer tools
+        run: |
+          case $RUNNER_OS in
+            Linux) ! ldd "target/$TARGET/release/gico" | grep "=>" ;;
+            macOS)
+              otool -L "target/$TARGET/release/gico"
+              ! otool -L "target/$TARGET/release/gico" | tail -n +2 | grep -vE '^\s*(/usr/lib|/System)/'
+              ;;
+            Windows)
+              ! grep -aiqE 'vcruntime|msvcp|api-ms-win-crt|ucrtbase' "target/$TARGET/release/gico.exe"
+              ;;
+          esac
+      - name: Pack
+        run: |
+          mkdir "$NAME"
+          cp README.md CHANGELOG.md LICENSE NOTICE.md "$NAME"
+          cp -r licenses "$NAME"
+          .github/third-party-licenses.sh "$TARGET" > "$NAME/licenses/THIRD-PARTY.txt"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/gico.exe" "$NAME"
+            7z a -tzip "$NAME.zip" "$NAME"
+          else
+            cp "target/$TARGET/release/gico" "$NAME"
+            tar czf "$NAME.tar.gz" "$NAME"
+          fi
+          rm -r "$NAME"
+      - name: Try what was packed
+        if: runner.os != 'Windows'
+        run: |
+          tar xzf "$NAME.tar.gz"
+          "$NAME/gico" --version
+          "$NAME/gico" verify "ls -la"
+          test "$(wc -l < "$NAME/licenses/THIRD-PARTY.txt")" -gt 1000
+      - name: Try what was packed
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive "$env:NAME.zip" .
+          & "$env:NAME\gico.exe" --version
+          & "$env:NAME\gico.exe" verify "Get-ChildItem -Force"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-Content "$env:NAME\licenses\THIRD-PARTY.txt").Count -lt 1000) { throw 'licences are missing' }
+      # Does not stop a release, because a machine may come without Defender.
+      - name: Windows Defender
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion
+          Update-MpSignature -ErrorAction Continue
+          $scanner = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $scanner -Scan -ScanType 3 -DisableRemediation -File (Resolve-Path "$env:NAME\gico.exe")
+          "Result of the scan: $LASTEXITCODE (0 is clean, 2 is a finding or no scan)"
+          exit $LASTEXITCODE
+      # Checksums of files from other machines are not known here.
+      - name: The files for package managers
+        run: |
+          sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          for file in gico-{linux,macos}-{x86_64,aarch64}.tar.gz gico-windows-{x86_64,aarch64}.zip; do
+            if [ -f "$file" ]; then sum "$file"; else printf '%064d  %s\n' 0 "$file"; fi
+          done > sums.txt
+          packaging/fill.sh "$version" sums.txt filled "file://$PWD"
+      - name: Install it with Homebrew
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew tap-new --no-git gico/try
+          cp filled/gico.rb "$(brew --repository gico/try)/Formula/"
+          brew style gico/try/gico
+          brew install gico/try/gico
+          brew test gico/try/gico
+      - name: Check the winget files
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { 'There is no winget here.'; exit 0 }
+          Remove-Item filled\gico.rb
+          (Get-Content filled\*.installer.yaml) -replace 'file://[^"]*/', 'https://example.com/' |
+            Set-Content (Get-Item filled\*.installer.yaml)
+          winget validate --manifest filled
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          path: |
+            ${{ env.NAME }}.tar.gz
+            ${{ env.NAME }}.zip
+          if-no-files-found: error

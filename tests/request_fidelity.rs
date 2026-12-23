@@ -1,3 +1,5 @@
+mod support;
+
 use gico::{
     context::ContextEngine,
     harness::{pipeline, Harness},
@@ -51,14 +53,13 @@ fn query_pairs_preserve_scope_format_and_order() {
             "{request}: {:?}",
             c.report
         );
-        let actual = Command::new("sh")
-            .arg("-c")
-            .arg(&c.command)
+        let actual = gico::platform::shell(&c.command)
             .current_dir(root)
             .output()
             .unwrap();
         assert!(actual.status.success());
-        assert_eq!(String::from_utf8(actual.stdout).unwrap().trim_end(), out);
+        let actual = String::from_utf8(actual.stdout).unwrap();
+        assert_eq!(actual.replace('\r', "").trim_end(), out);
     }
 }
 
@@ -71,11 +72,18 @@ fn destination_change_or_alternate_effect_needs_new_approval() {
     let req = "write sorted lines from values to sorted.txt";
     let c = candidate(root, req, None);
     assert_ne!(c.report.verdict(), Verdict::Blocked);
-    for edit in [
-        "sort values",
-        "sort -n values > sorted.txt",
-        "sort values > different.txt",
-    ] {
+    for edit in support::pick(
+        [
+            "sort values",
+            "sort -n values > sorted.txt",
+            "sort values > different.txt",
+        ],
+        [
+            "gc values | sort",
+            "gc values | sort > sorted.txt",
+            "gc values | sort > different.txt",
+        ],
+    ) {
         // A guess about the meaning only warns.
         assert_eq!(
             candidate(root, req, Some(edit)).report.verdict(),
@@ -106,11 +114,18 @@ fn project_run_steps_use_the_subcommand_and_verified_manifest() {
         candidate(root, req, None).report.verdict(),
         Verdict::Blocked
     );
-    for cmd in [
-        "cargo build",
-        "cargo build && cargo test",
-        "cargo build && echo 'cargo run'",
-    ] {
+    for cmd in support::pick(
+        [
+            "cargo build",
+            "cargo build && cargo test",
+            "cargo build && echo 'cargo run'",
+        ],
+        [
+            "cargo build",
+            "cargo build; cargo test",
+            "cargo build; echo 'cargo run'",
+        ],
+    ) {
         assert_eq!(
             candidate(root, req, Some(cmd)).report.verdict(),
             Verdict::Warning
@@ -121,12 +136,19 @@ fn project_run_steps_use_the_subcommand_and_verified_manifest() {
         r#"{"scripts":{"start":"node main.js","build":"tsc"}}"#,
     )
     .unwrap();
-    assert!(!candidate(root, req, Some("npm run build && npm start"))
+    let (start, develop) = support::pick(
+        ("npm run build && npm start", "npm run build && npm run dev"),
+        (
+            "npm run build; if ($?) { npm start }",
+            "npm run build; if ($?) { npm run dev }",
+        ),
+    );
+    assert!(!candidate(root, req, Some(start))
         .report
         .issues
         .iter()
         .any(|e| e.message.contains("only builds")));
-    assert!(candidate(root, req, Some("npm run build && npm run dev"))
+    assert!(candidate(root, req, Some(develop))
         .report
         .issues
         .iter()
@@ -151,12 +173,20 @@ fn ordinary_words_do_not_imply_project_operations() {
 fn printing_or_filtering_cannot_replace_its_input() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("sensor"), "i\ni\n").unwrap();
-    for cmd in [
-        "sed -i s/i/x/ sensor",
-        "sort -o sensor sensor",
-        "cp sensor shadow",
-        "awk '1' sensor > shadow && mv shadow sensor",
-    ] {
+    for cmd in support::pick(
+        [
+            "sed -i s/i/x/ sensor",
+            "sort -o sensor sensor",
+            "cp sensor shadow",
+            "awk '1' sensor > shadow && mv shadow sensor",
+        ],
+        [
+            "(gc sensor) -replace 'i', 'x' | sc sensor",
+            "gc sensor | sort > sensor",
+            "cp sensor shadow",
+            "gc sensor > shadow; mv shadow sensor -Force",
+        ],
+    ) {
         let c = candidate(
             root.path(),
             "display each distinct reading in sensor",
@@ -169,7 +199,11 @@ fn printing_or_filtering_cannot_replace_its_input() {
         "collapse repeated adjacent rows in sensor without rearranging anything",
         None,
     );
-    assert_eq!(c.command, "uniq -- sensor");
+    let expected = support::pick(
+        "uniq -- sensor",
+        "Get-Content -LiteralPath sensor -Encoding UTF8 | Get-Unique",
+    );
+    assert_eq!(c.command, expected);
 }
 
 #[test]
@@ -178,11 +212,25 @@ fn command_options_and_predicates_are_not_input_paths() {
     let root = dir.path();
     fs::write(root.join("x"), "310\n").unwrap();
     fs::write(root.join("data"), "1.4\n").unwrap();
-    for command in [
-        "find . -type f ! -name bad",
-        "grep -F -e 1.4 -- data",
-        "tail -n 3 -- data",
-    ] {
+    let (good, missing) = support::pick(
+        (
+            [
+                "find . -type f ! -name bad",
+                "grep -F -e 1.4 -- data",
+                "tail -n 3 -- data",
+            ],
+            "tail -n 3 -- ./missing",
+        ),
+        (
+            [
+                "Get-ChildItem -Recurse -File -Exclude bad",
+                "Select-String -SimpleMatch -Pattern 1.4 -Path data",
+                "Get-Content data -Tail 3",
+            ],
+            "Get-Content ./missing -Tail 3",
+        ),
+    );
+    for command in good {
         let raw = ContextEngine::new(Default::default()).scan(root).unwrap();
         assert_ne!(
             gico::verify::verify(command, root, &raw.entries).verdict(),
@@ -192,7 +240,7 @@ fn command_options_and_predicates_are_not_input_paths() {
     }
     let raw = ContextEngine::new(Default::default()).scan(root).unwrap();
     assert_eq!(
-        gico::verify::verify("tail -n 3 -- ./missing", root, &raw.entries).verdict(),
+        gico::verify::verify(missing, root, &raw.entries).verdict(),
         Verdict::Blocked
     );
     assert!(matches!(
@@ -214,8 +262,7 @@ fn character_count_is_independent_of_the_calling_shell_locale() {
         let request = format!("count {unit} in ink");
         let plan = candidate(dir.path(), &request, None);
         assert_ne!(plan.report.verdict(), Verdict::Blocked);
-        let out = Command::new("sh")
-            .args(["-c", &plan.command])
+        let out = gico::platform::shell(&plan.command)
             .env("LC_ALL", "C")
             .current_dir(dir.path())
             .output()
@@ -306,7 +353,9 @@ fn genuine_target_ambiguity_accepts_a_number_without_guessing() {
 #[test]
 fn navigation_combines_the_project_name_and_documented_purpose() {
     let home = tempfile::tempdir().unwrap();
-    let project = home.path().join("Development/Signal Emulator");
+    // On macOS the temporary folder is reached through a symlink.
+    let root = support::real(home.path());
+    let project = root.join("Development").join("Signal Emulator");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("Cargo.toml"), "[workspace]\nmembers=[]").unwrap();
     fs::write(
@@ -322,8 +371,7 @@ fn navigation_combines_the_project_name_and_documented_purpose() {
             "--proposal-json",
             "take me to that calculator emulator",
         ])
-        .env("HOME", home.path())
-        .env("XDG_DATA_HOME", home.path().join("data"))
+        .envs(support::home_settings(home.path()))
         .current_dir(std::env::temp_dir())
         .output()
         .unwrap();

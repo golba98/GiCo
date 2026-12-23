@@ -1,5 +1,6 @@
 //! End-to-end PTY tests: run the real gico binary in a pseudo-terminal with a
 //! mocked model output (GICO_MOCK_COMMAND) and drive it with real keystrokes.
+#![cfg(unix)] // Pseudo-terminals, signals and suspending exist only here.
 
 mod support;
 
@@ -327,8 +328,10 @@ fn pty_zsh_hook_applies_a_literal_directory_in_the_calling_shell() {
     };
     assert!(zsh.status.success());
     let home = tempfile::tempdir().unwrap();
-    let start = home.path().join("start");
-    let target = home.path().join("Development/9-Rust 'work';$data");
+    // On macOS the temporary folder is reached through a symlink.
+    let root = home.path().canonicalize().unwrap();
+    let start = root.join("start");
+    let target = root.join("Development/9-Rust 'work';$data");
     std::fs::create_dir(&start).unwrap();
     std::fs::create_dir_all(target.join("project")).unwrap();
     std::fs::write(target.join("project/Cargo.toml"), "[workspace]").unwrap();
@@ -688,7 +691,13 @@ fn server_reports_a_listener_while_the_approved_child_is_alive() {
 // --- running commands: a real terminal, job control and stopping -------------
 
 fn approve(dir: &Path, options: &[&str], command: &str) -> PtySession {
+    let path = std::env::var("PATH").unwrap();
+    approve_with_path(dir, options, command, &path)
+}
+
+fn approve_with_path(dir: &Path, options: &[&str], command: &str, path: &str) -> PtySession {
     let mut cmd = CommandBuilder::new(gico_bin());
+    cmd.env("PATH", path);
     cmd.arg("--no-cache");
     cmd.args(options);
     cmd.arg("do the thing");
@@ -1082,6 +1091,45 @@ fn pty_a_pager_gets_its_keys_and_leaves_a_normal_terminal() {
     session.wait();
 }
 
+/// The same, with GiCo's input opened as `/dev/tty`. macOS cannot wait for that
+/// file in the usual way.
+#[test]
+fn pty_a_pager_gets_its_keys_when_the_input_is_dev_tty() {
+    let dir = fixture_dir();
+    write_pager(dir.path());
+    let long = Duration::from_secs(5);
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args(["-c", "exec \"$0\" --no-cache do the thing </dev/tty"]);
+    cmd.arg(gico_bin());
+    cmd.env("GICO_MOCK_COMMAND", "python3 pager.py");
+    cmd.env("NO_COLOR", "1");
+    cmd.env("SHELL", "/bin/sh");
+    cmd.cwd(dir.path());
+    let mut session = spawn_pty(cmd);
+    let preview = session.read_until("c cancel", long);
+    assert!(preview.contains("↵ run"), "{preview:?}");
+    session.send("\r");
+    for (keys, answer) in [("", "PAGER_READY"), ("G", "key=47."), ("q", "key=71.")] {
+        std::thread::sleep(Duration::from_millis(200));
+        session.send(keys);
+        let output = session.read_until(answer, long);
+        assert!(output.contains(answer), "wanted {answer:?}, got {output:?}");
+    }
+    assert_eq!(session.wait(), Some(0));
+}
+
+/// The rest of a command gets time to clean up after its shell has ended.
+#[test]
+fn pty_programs_left_after_a_timeout_can_clean_up() {
+    let dir = fixture_dir();
+    let command = "sh -c 'trap \"sleep 1; echo tidy > done.txt; exit\" TERM; \
+         while :; do sleep 0.1; done' & sleep 30";
+    let mut session = approve(dir.path(), &["--exec-timeout", "1"], command);
+    assert_eq!(session.wait(), Some(124));
+    let done = std::fs::read_to_string(dir.path().join("done.txt"));
+    assert_eq!(done.unwrap_or_default(), "tidy\n");
+}
+
 #[test]
 fn pty_a_pager_can_be_suspended_and_resumed() {
     let dir = fixture_dir();
@@ -1145,7 +1193,7 @@ fn pty_a_pager_through_sudo_shares_the_real_terminal() {
         ("sudo systemctl restart cron", "SEPARATE"),
         ("less big.txt", "SEPARATE"),
     ] {
-        let mut session = approve(dir.path(), &[], &format!("PATH='{path}' {command}"));
+        let mut session = approve_with_path(dir.path(), &[], command, &path);
         let output = session.read_until("\n", Duration::from_secs(1))
             + &session.read_until(expected, Duration::from_secs(5));
         assert!(output.contains(expected), "{command}: {output:?}");

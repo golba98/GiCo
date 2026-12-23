@@ -78,18 +78,8 @@ impl Default for EngineConfig {
             max_entries: 400,
             max_depth: 3,
             budget_tokens: 700,
-            cache_dir: Some(default_cache_dir()),
+            cache_dir: Some(crate::platform::cache_dir()),
         }
-    }
-}
-
-pub fn default_cache_dir() -> PathBuf {
-    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
-        return PathBuf::from(xdg).join("gico");
-    }
-    match std::env::var_os("HOME") {
-        Some(home) => PathBuf::from(home).join(".cache").join("gico"),
-        None => PathBuf::from(".gico-cache"),
     }
 }
 

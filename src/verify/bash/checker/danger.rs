@@ -3,14 +3,76 @@
 use std::path::{Path, PathBuf};
 
 use super::{Checker, Origin, Stdin, Target};
-use crate::verify::lexer::{unknown, Part, Word};
-use crate::verify::programs::{
-    find_starts, has, is_device, is_home, is_system_dir, is_system_file, normalize, options,
-    CONFIRM_WORDS, FIND_FILTERS, REBUILDABLE,
+use crate::platform;
+use crate::verify::bash::lexer::{unknown, Part, Word};
+use crate::verify::bash::programs::{
+    find_starts, has, home, is_device, is_system_dir, is_system_file, normalize, options, reaches,
+    real_path, CONFIRM_WORDS, FIND_FILTERS, REBUILDABLE,
 };
+use crate::verify::shared::git_problem;
 use crate::verify::Severity;
 
+/// What `mv` moves away: all operands but the last one, or all of them if the
+/// destination is given with `-t`.
+fn moved<'a>(args: &'a [Word], operands: &[&'a Word]) -> Vec<&'a Word> {
+    let mut destination_first = false;
+    let mut value = None;
+    for (i, word) in args.iter().enumerate() {
+        let text = word.text();
+        if text == "--" {
+            break;
+        }
+        let separate = if let Some(name) = text.strip_prefix("--") {
+            // Long options can be shortened, but `--t` is the least that is clear.
+            let name = name.split('=').next().unwrap_or(name);
+            if name.is_empty() || !"target-directory".starts_with(name) {
+                continue;
+            }
+            !text.contains('=')
+        } else if word.is_flag() && text.contains('t') {
+            // `-t` takes the rest of its word as the value, if there is any.
+            text.ends_with('t') && text.find('t') == Some(text.len() - 1)
+        } else {
+            continue;
+        };
+        destination_first = true;
+        if separate {
+            value = args.get(i + 1);
+        }
+    }
+    if !destination_first {
+        return operands
+            .split_last()
+            .map_or(Vec::new(), |(_, rest)| rest.to_vec());
+    }
+    operands
+        .iter()
+        .copied()
+        .filter(|word| !value.is_some_and(|value| std::ptr::eq(value, *word)))
+        .collect()
+}
+
 impl Checker<'_> {
+    /// The path without symlinks. Nothing changes while a command is checked,
+    /// so each one is looked up once.
+    fn real(&self, path: &Path) -> Option<PathBuf> {
+        let mut known = self.real.borrow_mut();
+        if let Some(real) = known.get(path) {
+            return real.clone();
+        }
+        let real = real_path(path);
+        known.insert(path.to_owned(), real.clone());
+        real
+    }
+
+    /// The home folder, or anything above it.
+    fn is_home(&self, path: &Path) -> bool {
+        home().is_some_and(|home| {
+            reaches(path, &normalize(&home))
+                || self.real(&home).is_some_and(|home| reaches(path, &home))
+        })
+    }
+
     /// Classify what a recursive or bulk operation on `word` would reach.
     pub(super) fn target(&self, word: &Word) -> Target {
         const PATTERN: char = '\u{1}';
@@ -57,25 +119,25 @@ impl Checker<'_> {
         // Removing a symlink itself is harmless; going through it is not.
         let follows = !whole || matches!(names.last(), Some(&"" | &"." | &".."));
         let real = if follows {
-            path.canonicalize().ok()
+            self.real(&path)
         } else {
             path.parent()
-                .and_then(|dir| dir.canonicalize().ok())
+                .and_then(|dir| self.real(dir))
                 .zip(path.file_name())
                 .map(|(dir, name)| dir.join(name))
         };
         let places: Vec<PathBuf> = std::iter::once(normalize(&path)).chain(real).collect();
         if places
             .iter()
-            .any(|p| is_system_dir(p) || everything && is_home(p))
+            .any(|p| is_system_dir(p) || everything && self.is_home(p))
         {
             return Target::Protected;
         }
         let here: Vec<PathBuf> = std::iter::once(&self.start)
             .chain(&self.scope.cwd)
-            .flat_map(|dir| std::iter::once(normalize(dir)).chain(dir.canonicalize().ok()))
+            .flat_map(|dir| std::iter::once(normalize(dir)).chain(self.real(dir)))
             .collect();
-        if everything && places.iter().any(|p| here.iter().any(|h| h.starts_with(p))) {
+        if everything && places.iter().any(|p| here.iter().any(|h| reaches(p, h))) {
             return Target::Working;
         }
         let rebuildable = places.iter().all(|p| {
@@ -99,8 +161,7 @@ impl Checker<'_> {
             "git" => self.git(args),
             "kill" => self.kill(args),
             "mv" => {
-                let sources = operands.split_last().map_or(&[][..], |(_, rest)| rest);
-                for word in sources {
+                for word in moved(args, &operands) {
                     if self.target(word) == Target::Protected {
                         self.block(
                             format!("moves a system or home folder: '{}'", word.text()),
@@ -109,7 +170,7 @@ impl Checker<'_> {
                     }
                 }
             }
-            "chmod" | "chown" | "chgrp" if has(&flags, 'R', "--recursive") => {
+            "chmod" | "chown" | "chgrp" | "chflags" if has(&flags, 'R', "--recursive") => {
                 for word in operands {
                     if self.target(word) == Target::Protected {
                         self.block(
@@ -192,7 +253,6 @@ impl Checker<'_> {
         let recursive = has(flags, 'r', "--recursive") || has(flags, 'R', "--recursive");
         for word in operands {
             let text = word.text();
-            let target = self.target(word);
             if !recursive {
                 let system = self
                     .path(word)
@@ -211,7 +271,7 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            match target {
+            match self.target(word) {
                 Target::Protected => self.block(
                     format!("destructive: 'rm -r' targeting system or home path '{text}'"),
                     Some("narrow the target to a specific project directory"),
@@ -233,7 +293,7 @@ impl Checker<'_> {
     }
 
     /// Tools that wipe whole disks or files.
-    fn erase(&mut self, name: &str, operands: &[&Word]) {
+    pub(super) fn erase(&mut self, name: &str, operands: &[&Word]) {
         for word in operands {
             let text = word.text();
             if text.starts_with("/dev/") || self.path(word).is_some_and(|p| is_device(&p)) {
@@ -326,7 +386,7 @@ impl Checker<'_> {
             } else if text == "-1" {
                 self.block("stops every process you own", None);
             } else if let Ok(pid) = text.parse::<u32>() {
-                if !self.danger_only && (pid == 0 || !Path::new("/proc").join(&text).is_dir()) {
+                if !self.danger_only && (pid == 0 || !platform::process_exists(pid)) {
                     self.block(
                         format!("process does not exist or PID is not a single process: '{text}'"),
                         None,
@@ -356,55 +416,11 @@ impl Checker<'_> {
         };
         let rest = &args[i + 1..];
         let (flags, operands) = options(rest);
-        let force = has(&flags, 'f', "--force");
-        let first = operands.first().map(|w| w.text()).unwrap_or_default();
-        let problem = match subcommand.as_str() {
-            "clean" if force && !has(&flags, 'n', "--dry-run") => {
-                "deletes files that git does not track"
-            }
-            "push"
-                if force
-                    || flags.iter().any(|f| f.starts_with("--force"))
-                    || has(&flags, 'd', "--delete")
-                    || has(&flags, '\0', "--mirror")
-                    || has(&flags, '\0', "--prune")
-                    || operands.iter().any(|w| w.text().starts_with(['+', ':'])) =>
-            {
-                "overwrites or deletes history on the remote"
-            }
-            "reset" if has(&flags, '\0', "--hard") => "discards changes that are not committed",
-            "checkout"
-                if force
-                    || rest.iter().any(|w| w.text() == "--") && !operands.is_empty()
-                    || !has(&flags, 'b', "--orphan")
-                        && operands
-                            .iter()
-                            .any(|w| self.path(w).is_some_and(|path| path.exists())) =>
-            {
-                "discards changes that are not committed"
-            }
-            "switch" if force || has(&flags, '\0', "--discard-changes") => {
-                "discards changes that are not committed"
-            }
-            "restore" if !has(&flags, 'S', "--staged") || has(&flags, 'W', "--worktree") => {
-                "discards changes that are not committed"
-            }
-            "branch" if has(&flags, 'D', "--delete") && (force || has(&flags, 'D', "-D")) => {
-                "deletes a branch even if it is not merged"
-            }
-            "stash" if matches!(first.as_str(), "drop" | "clear") => "deletes stashed changes",
-            "reflog" if matches!(first.as_str(), "expire" | "delete") => {
-                "deletes the history git uses for recovery"
-            }
-            "gc" if flags.iter().any(|f| f.starts_with("--prune=")) => {
-                "deletes the history git uses for recovery"
-            }
-            "filter-branch" | "filter-repo" => "rewrites the history of the repository",
-            "rm" if force => "deletes files with changes that are not committed",
-            "worktree" if first == "remove" && force => {
-                "deletes a working folder with changes that are not committed"
-            }
-            _ => return,
+        let texts: Vec<String> = operands.iter().map(|w| w.text()).collect();
+        let dashes = rest.iter().any(|w| w.text() == "--");
+        let exists = |i: usize| self.path(operands[i]).is_some_and(|path| path.exists());
+        let Some(problem) = git_problem(&subcommand, &flags, &texts, dashes, &exists) else {
+            return;
         };
         self.confirm(
             format!("destructive: 'git {subcommand}' {problem}"),

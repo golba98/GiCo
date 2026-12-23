@@ -5,14 +5,17 @@
 //! gathered read-only and bounded; candidate commands are validated by the
 //! verifier before presentation.
 
+use std::env::consts::EXE_SUFFIX;
 use std::path::Path;
 
 use crate::context::cmake;
 use crate::context::env;
-use crate::context::fs::{shell_quote, FileKind};
+use crate::context::fs::FileKind;
 use crate::context::RawScan;
 use crate::intent::{self, Intent};
+use crate::platform::{System, SYSTEM};
 use crate::runtime;
+use crate::write::{self, Action};
 
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -93,73 +96,13 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
         .collect();
     let in_repository = raw.git.branch.is_some() && env::on_path("git");
     let command = match intent {
-        Intent::ListDir => "ls -la".into(),
-        Intent::SearchFiles => {
-            let patterns = intent::search_pattern(request)?;
-            let names = patterns
-                .split(' ')
-                .map(|pattern| format!("-name '{pattern}'"))
-                .collect::<Vec<_>>();
-            let names = match &names[..] {
-                [name] => name.clone(),
-                several => format!("\\( {} \\)", several.join(" -o ")),
-            };
-            format!("find . -type f {names} -not -path '*/node_modules/*' -not -path '*/.git/*'")
-        }
-        Intent::LargestFiles => {
-            let limit = words
-                .iter()
-                .find_map(|w| w.parse::<u32>().ok())
-                .unwrap_or(20);
-            let filter = if words.contains(&"log") {
-                " -name '*.log'"
-            } else {
-                ""
-            };
-            format!("find . -type f{filter} -printf '%s %p\\n' | sort -rn | head -n {limit}")
-        }
         Intent::GitStatus if in_repository => "git status".into(),
         Intent::GitDiff if in_repository => "git diff".into(),
         Intent::GitLog if in_repository => {
             history_command(&intent::history(request)?, &raw.environment.cwd)?
         }
-        Intent::InspectPort => {
-            let port = intent::port_number(request)?;
-            if env::on_path("ss") {
-                format!("ss -lntup 'sport = :{port}'")
-            } else if env::on_path("lsof") {
-                format!("lsof -i :{port}")
-            } else {
-                return None;
-            }
-        }
-        Intent::InspectProcess if env::on_path("ps") => {
-            if words.iter().any(|w| matches!(*w, "count" | "many")) {
-                "ps -e -o pid= | wc -l".into()
-            } else {
-                "ps aux --sort=-%cpu | head -15".into()
-            }
-        }
-        Intent::InstallPackage => {
-            let packages = intent::package_name(request)?;
-            // Prefer the distribution's native package manager.
-            let Some(manager) = ["dnf", "apt", "pacman", "zypper", "brew", "apk"]
-                .into_iter()
-                .find(|manager| env::on_path(manager))
-            else {
-                return Some(Plan {
-                    command: String::new(),
-                    note: Some(format!(
-                        "no supported package manager found for '{packages}'"
-                    )),
-                });
-            };
-            install_command(manager, &packages)
-        }
-        Intent::DiskUsage if env::on_path("df") => "df -h".into(),
-        Intent::MemoryInfo if env::on_path("free") => "free -h".into(),
         Intent::NavigateDir => return navigate_plan(raw, request),
-        _ => return None,
+        other => return write_action(request, &words, other),
     };
     Some(Plan {
         command,
@@ -167,14 +110,50 @@ fn general_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
     })
 }
 
+fn write_action(request: &str, words: &[&str], intent: Intent) -> Option<Plan> {
+    let patterns;
+    let packages;
+    let action = match intent {
+        Intent::ListDir => Action::ListFolder,
+        Intent::SearchFiles => {
+            patterns = intent::search_pattern(request)?;
+            Action::FindFiles(patterns.split(' ').collect())
+        }
+        Intent::LargestFiles => Action::LargestFiles {
+            limit: words
+                .iter()
+                .find_map(|w| w.parse::<u32>().ok())
+                .unwrap_or(20),
+            logs: words.contains(&"log"),
+        },
+        Intent::InspectPort => Action::Port(intent::port_number(request)?),
+        Intent::InspectProcess if words.iter().any(|w| matches!(*w, "count" | "many")) => {
+            Action::CountProcesses
+        }
+        Intent::InspectProcess => Action::TopProcesses,
+        Intent::InstallPackage => {
+            packages = intent::package_name(request)?;
+            Action::Install(&packages)
+        }
+        Intent::DiskUsage => Action::DiskUsage,
+        Intent::MemoryInfo => Action::Memory,
+        _ => return None,
+    };
+    Some(match write::action(&action)? {
+        Ok(command) => Plan {
+            command,
+            note: None,
+        },
+        Err(reason) => Plan {
+            command: String::new(),
+            note: Some(reason),
+        },
+    })
+}
+
 /// The command that installs `packages` with this package manager.
 pub fn install_command(manager: &str, packages: &str) -> String {
-    match manager {
-        "brew" => format!("brew install {packages}"),
-        "pacman" => format!("sudo pacman -S {packages}"),
-        "apk" => format!("sudo apk add {packages}"),
-        _ => format!("sudo {manager} install {packages}"),
-    }
+    write::bash::install(manager, packages)
 }
 
 fn history_command(history: &intent::History, cwd: &Path) -> Option<String> {
@@ -189,7 +168,7 @@ fn history_command(history: &intent::History, cwd: &Path) -> Option<String> {
             return None;
         }
         command.push_str(" -- ");
-        command.push_str(&shell_quote(file));
+        command.push_str(&write::quote(file));
     }
     Some(command)
 }
@@ -208,7 +187,7 @@ fn navigate_plan(raw: &RawScan, request: &str) -> Option<Plan> {
                 .to_str()
                 .filter(|path| !path.chars().any(char::is_control))
             {
-                Some(path) => (format!("cd {}", shell_quote(path)), None),
+                Some(path) => (write::go_to(path), None),
                 None => (
                     String::new(),
                     Some("the directory cannot be safely represented".to_owned()),
@@ -235,7 +214,7 @@ pub(crate) fn requested_target_kind(request: &str) -> Option<cmake::TargetKind> 
 
 fn project_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
     let Some(project) = &raw.project else {
-        return fallback_cpp(raw, intent);
+        return dotnet_plan(raw, intent).or_else(|| fallback_cpp(raw, intent));
     };
     match project.build_system.as_deref() {
         Some("CMake") => cmake_plan(raw, request, intent),
@@ -246,10 +225,6 @@ fn project_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
         Some("Go modules") if env::on_path("go") => go_plan(intent),
         _ => fallback_cpp(raw, intent),
     }
-}
-
-fn join(steps: &[String]) -> String {
-    steps.join(" && ")
 }
 
 pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option<Plan> {
@@ -267,11 +242,11 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
         })
     };
     let bd = preset.as_ref().map_or(default_dir, |(_, dir)| dir.clone());
-    let bdq = shell_quote(&bd);
+    let bdq = write::quote(&bd);
     let mut build_steps = Vec::new();
     if !configured {
         build_steps.push(match &preset {
-            Some((preset, _)) => format!("cmake --preset {}", shell_quote(preset)),
+            Some((preset, _)) => format!("cmake --preset {}", write::quote(preset)),
             None => format!("cmake -S . -B {bdq}"),
         });
     }
@@ -279,10 +254,11 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
         .as_ref()
         .and_then(|(name, _)| cmake::matching_build_preset(&root, name));
     build_steps.push(match build_preset {
-        Some(name) => format!("cmake --build --preset {}", shell_quote(&name)),
+        Some(name) => format!("cmake --build --preset {}", write::quote(&name)),
         None => format!("cmake --build {bdq}"),
     });
 
+    let kind_of_build = cmake::kind_of_build(&root, &bd);
     let requested = requested_target_kind(request);
     let kinds = if matches!(intent, Intent::Run | Intent::BuildAndRun) {
         cmake::target_kinds(&root)
@@ -359,7 +335,8 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
                 .map(|target| {
                     let path = Path::new(&bd)
                         .join(&target.declared_in)
-                        .join(&target.artifact_name);
+                        .join(kind_of_build.unwrap_or_default())
+                        .join(format!("{}{EXE_SUFFIX}", target.artifact_name));
                     (*target, path.to_string_lossy().into_owned(), false)
                 })
         });
@@ -374,7 +351,7 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
 
     match intent {
         Intent::Build => Some(Plan {
-            command: join(&build_steps),
+            command: write::steps(&build_steps),
             note: stale_note,
         }),
         Intent::BuildAndRun | Intent::Run => {
@@ -389,34 +366,34 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
                     });
                 }
                 return Some(Plan {
-                    command: join(&build_steps),
+                    command: write::steps(&build_steps),
                     note: Some(
                         "no executable target with a verified output location; only building"
                             .into(),
                     ),
                 });
             };
-            let exeq = shell_quote(&format!("./{exe}"));
+            let exeq = write::own_program(&exe);
             let usage = runtime::gather_usage(&root, &target.artifact_name, None);
             let mut run = exeq.clone();
             let note = stale_note;
             if usage.requires_positional {
                 match usage.sample_inputs.first() {
                     Some(sample) => {
-                        run = format!("{exeq} {}", shell_quote(sample));
+                        run = format!("{exeq} {}", write::quote(sample));
                         if let Some(flag) = &usage.output_flag {
                             let path = std::env::temp_dir().join("gico-out");
                             if let Some(path) = path
                                 .to_str()
                                 .filter(|path| !path.chars().any(char::is_control))
                             {
-                                run = format!("{run} {flag} {}", shell_quote(path));
+                                run = format!("{run} {flag} {}", write::quote(path));
                             }
                         }
                     }
                     None => {
                         return Some(Plan {
-                            command: join(&build_steps),
+                            command: write::steps(&build_steps),
                             note: Some(format!(
                                 "'{exe}' requires an input argument ({}); no verified sample input found, so only building",
                                 usage.usage.as_deref().unwrap_or("usage unknown")
@@ -426,7 +403,7 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
                 }
             }
             let cmd = if intent == Intent::BuildAndRun || !built {
-                join(&[join(&build_steps), run])
+                write::steps(&[build_steps, vec![run]].concat())
             } else {
                 run
             };
@@ -441,9 +418,10 @@ pub(crate) fn cmake_plan(raw: &RawScan, request: &str, intent: Intent) -> Option
         }
         Intent::Test => {
             let mut steps = build_steps.clone();
-            steps.push(format!("ctest --test-dir {bdq} --output-on-failure"));
+            let kind = kind_of_build.map_or(String::new(), |kind| format!(" -C {kind}"));
+            steps.push(format!("ctest --test-dir {bdq}{kind} --output-on-failure"));
             Some(Plan {
-                command: join(&steps),
+                command: write::steps(&steps),
                 note: None,
             })
         }
@@ -488,12 +466,12 @@ fn make_plan(raw: &RawScan, intent: Intent) -> Option<Plan> {
         Intent::BuildAndRun | Intent::Run => {
             if targets.iter().any(|t| t == "run") {
                 let cmd = if intent == Intent::BuildAndRun {
-                    "make && make run"
+                    write::steps(&["make".into(), "make run".into()])
                 } else {
-                    "make run"
+                    "make run".into()
                 };
                 Some(Plan {
-                    command: cmd.to_string(),
+                    command: cmd,
                     note: None,
                 })
             } else {
@@ -543,19 +521,27 @@ fn npm_plan(raw: &RawScan, intent: Intent, pm: &str) -> Option<Plan> {
     .ok()?;
     let scripts = pkg.get("scripts").and_then(|s| s.as_object());
     let has = |k: &str| scripts.is_some_and(|s| s.get(k).is_some_and(|v| v.is_string()));
+    let call = |words: &[&str]| {
+        let argv: Vec<String> = [&[pm], words]
+            .concat()
+            .iter()
+            .map(|w| (*w).into())
+            .collect();
+        write::program(&argv)
+    };
     let launcher = if has("start") {
-        Some(format!("{pm} start"))
+        Some(call(&["start"]))
     } else if has("dev") {
-        Some(format!("{pm} run dev"))
+        Some(call(&["run", "dev"]))
     } else {
         None
     };
     let command = match intent {
-        Intent::Build if has("build") => format!("{pm} run build"),
-        Intent::Test if has("test") => format!("{pm} test"),
-        Intent::Clean if has("clean") => format!("{pm} run clean"),
+        Intent::Build if has("build") => call(&["run", "build"]),
+        Intent::Test if has("test") => call(&["test"]),
+        Intent::Clean if has("clean") => call(&["run", "clean"]),
         Intent::Run => launcher?,
-        Intent::BuildAndRun if has("build") => format!("{pm} run build && {}", launcher?),
+        Intent::BuildAndRun if has("build") => write::steps(&[call(&["run", "build"]), launcher?]),
         _ => return None,
     };
     Some(Plan {
@@ -567,7 +553,7 @@ fn npm_plan(raw: &RawScan, intent: Intent, pm: &str) -> Option<Plan> {
 fn python_plan(project: &crate::context::ProjectInfo, intent: Intent) -> Option<Plan> {
     match intent {
         Intent::Build => Some(Plan {
-            command: "python3 -m compileall -q .".to_string(),
+            command: write::action(&Action::CompilePython)?.ok()?,
             note: None,
         }),
         Intent::Run | Intent::BuildAndRun => project.run_command.clone().map(|c| Plan {
@@ -575,11 +561,11 @@ fn python_plan(project: &crate::context::ProjectInfo, intent: Intent) -> Option<
             note: None,
         }),
         Intent::Test => Some(Plan {
-            command: "python3 -m pytest".to_string(),
+            command: write::action(&Action::TestPython)?.ok()?,
             note: None,
         }),
         Intent::Clean => Some(Plan {
-            command: "find . -name '__pycache__' -type d -prune -exec rm -rf {} +".to_string(),
+            command: write::action(&Action::CleanPython)?.ok()?,
             note: None,
         }),
         _ => None,
@@ -593,7 +579,7 @@ fn go_plan(intent: Intent) -> Option<Plan> {
             note: None,
         }),
         Intent::BuildAndRun => Some(Plan {
-            command: "go build ./... && go run .".to_string(),
+            command: write::steps(&["go build ./...".into(), "go run .".into()]),
             note: None,
         }),
         Intent::Run => Some(Plan {
@@ -610,6 +596,30 @@ fn go_plan(intent: Intent) -> Option<Plan> {
         }),
         _ => None,
     }
+}
+
+/// A project or solution of .NET in this folder, on the system most of them are
+/// written for.
+fn dotnet_plan(raw: &RawScan, intent: Intent) -> Option<Plan> {
+    let is_project = |name: &str| {
+        [".sln", ".slnx", ".csproj", ".fsproj", ".vbproj"]
+            .iter()
+            .any(|end| name.ends_with(end))
+    };
+    let mut files = raw.entries.iter().filter(|e| e.depth == 0);
+    if SYSTEM != System::Windows || !files.any(|e| is_project(&e.name)) || !env::on_path("dotnet") {
+        return None;
+    }
+    let step = match intent {
+        Intent::Build => "build",
+        Intent::Test => "test",
+        Intent::Clean => "clean",
+        _ => return None,
+    };
+    Some(Plan {
+        command: format!("dotnet {step}"),
+        note: None,
+    })
 }
 
 /// No build system, but plain C++ sources exist: compile them directly.
@@ -632,18 +642,18 @@ fn fallback_cpp(raw: &RawScan, intent: Intent) -> Option<Plan> {
         .iter()
         .find(|c| env::on_path(c))
         .map(|s| s.to_string())?;
-    let build = if top_cpp == 0 {
-        format!("{compiler} $(find . -name '*.cpp' -not -path './build*/*' -not -path './.*') -o output")
-    } else {
-        format!("{compiler} *.cpp -o output")
-    };
+    let build = write::action(&Action::CompileCpp {
+        compiler: &compiler,
+        nested: top_cpp == 0,
+    })?
+    .ok()?;
     match intent {
         Intent::Build => Some(Plan {
             command: build,
             note: None,
         }),
         Intent::BuildAndRun | Intent::Run => Some(Plan {
-            command: format!("{build} && ./output"),
+            command: write::steps(&[build, write::own_program("output")]),
             note: None,
         }),
         _ => None,

@@ -3,10 +3,12 @@
 
 mod support;
 
+#[cfg(unix)]
+use gico::platform::{System, SYSTEM};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::Duration,
 };
@@ -78,13 +80,10 @@ fn closed() -> String {
     format!("http://{}", listener.local_addr().unwrap())
 }
 
-fn environment(home: &Path) -> Vec<(&'static str, String)> {
-    vec![
-        ("HOME", home.display().to_string()),
-        ("ZDOTDIR", home.display().to_string()),
-        ("XDG_DATA_HOME", home.join(".data").display().to_string()),
-        ("NO_COLOR", "1".into()),
-    ]
+fn environment(home: &Path) -> Vec<(&'static str, PathBuf)> {
+    let mut settings = support::home_settings(home);
+    settings.push(("NO_COLOR", "1".into()));
+    settings
 }
 
 const UNSET: &[&str] = &[
@@ -92,7 +91,6 @@ const UNSET: &[&str] = &[
     "GICO_MODEL",
     "GICO_ENDPOINT",
     "GICO_BACKEND",
-    "XDG_CONFIG_HOME",
 ];
 
 fn gico(home: &Path, arguments: &[&str]) -> Output {
@@ -115,7 +113,11 @@ fn text(bytes: &[u8]) -> String {
 fn a_stopped_ollama_is_named_with_the_way_to_start_it() {
     let home = tempfile::tempdir().unwrap();
     let endpoint = closed();
-    let expected = format!("Ollama is not running at {endpoint}. Start it with: ollama serve");
+    let start = support::pick(
+        "Start it with: ollama serve",
+        "Open Ollama from the Start menu, or start it with: ollama serve",
+    );
+    let expected = format!("Ollama is not running at {endpoint}. {start}");
     for arguments in [
         &["publish the site"][..],
         &["models"],
@@ -343,11 +345,15 @@ fn subcommands_still_work_with_options_in_any_place() {
     }
 }
 
+#[cfg(unix)] // `tests/windows_setup.rs` does this with PowerShell.
 #[test]
 fn setup_adds_and_removes_the_bash_hook() {
     let home = tempfile::tempdir().unwrap();
     let endpoint = ollama(&["first:1b"]);
-    let file = home.path().join(".bashrc");
+    let file = home.path().join(match SYSTEM {
+        System::MacOs => ".bash_profile",
+        _ => ".bashrc",
+    });
     let before = "export THEME=custom\n";
     std::fs::write(&file, before).unwrap();
     for _ in 0..2 {
@@ -373,11 +379,51 @@ fn setup_adds_and_removes_the_bash_hook() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
 }
 
+/// Terminal on a Mac starts Bash as a login shell. That reads only the first
+/// one of these files, so a new file could hide the one a person uses.
+#[cfg(target_os = "macos")] // Elsewhere a terminal reads `.bashrc`.
+#[test]
+fn setup_does_not_hide_the_startup_file_that_bash_reads() {
+    let endpoint = ollama(&["first:1b"]);
+    let options = ["--endpoint", &endpoint, "--model", "first:1b", "setup"];
+    for (existing, used) in [
+        (&[][..], ".bash_profile"),
+        (&[".profile"], ".profile"),
+        (&[".bash_login", ".profile"], ".bash_login"),
+        (&[".bash_profile", ".profile"], ".bash_profile"),
+        (&[".bashrc"], ".bash_profile"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        for name in existing {
+            std::fs::write(home.path().join(name), "export MINE=1\n").unwrap();
+        }
+        let output = gico(home.path(), &[&options[..], &["--bash"]].concat());
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let with_hook: Vec<_> = [".bash_profile", ".bash_login", ".profile", ".bashrc"]
+            .into_iter()
+            .filter(|name| {
+                std::fs::read_to_string(home.path().join(name))
+                    .is_ok_and(|text| text.contains("gico init-bash"))
+            })
+            .collect();
+        assert_eq!(with_hook, [used], "{existing:?}");
+        let output = gico(home.path(), &["setup", "--remove-bash"]);
+        assert_eq!(output.status.code(), Some(0));
+        for name in existing {
+            let after = std::fs::read_to_string(home.path().join(name)).unwrap();
+            assert_eq!(after, "export MINE=1\n", "{name}");
+        }
+    }
+}
+
+#[cfg(unix)] // `tests/windows_setup.rs` does this with PowerShell.
 #[test]
 fn the_bash_hook_changes_the_directory_of_the_calling_shell() {
     let home = tempfile::tempdir().unwrap();
-    let start = home.path().join("start");
-    let target = home.path().join("Development/9-Rust 'work';$data");
+    // On macOS the temporary folder is reached through a symlink.
+    let root = support::real(home.path());
+    let start = root.join("start");
+    let target = root.join("Development/9-Rust 'work';$data");
     std::fs::create_dir(&start).unwrap();
     std::fs::create_dir_all(target.join("project")).unwrap();
     std::fs::write(target.join("project/Cargo.toml"), "[workspace]").unwrap();
@@ -414,9 +460,9 @@ printf 'verify-status=%s\n' "$?""#,
 }
 
 #[test]
-fn completions_exist_for_three_shells() {
+fn completions_exist_for_every_shell() {
     let home = tempfile::tempdir().unwrap();
-    for shell in ["bash", "zsh", "fish"] {
+    for shell in ["bash", "zsh", "fish", "powershell"] {
         let output = gico(home.path(), &["completions", shell]);
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         let script = text(&output.stdout);
@@ -429,13 +475,17 @@ fn completions_exist_for_three_shells() {
         // Let the shell itself check the script, if it is installed.
         let file = home.path().join(shell);
         std::fs::write(&file, &script).unwrap();
+        if cfg!(windows) || shell == "powershell" {
+            // PowerShell has no such check, and `bash` can be the one of WSL.
+            continue;
+        }
         if let Ok(checked) = Command::new(shell).arg("-n").arg(&file).output() {
             assert!(checked.status.success(), "{checked:?}");
         }
     }
     let output = gico(home.path(), &["completions", "tcsh"]);
     assert_eq!(output.status.code(), Some(2));
-    assert!(text(&output.stderr).contains("bash, zsh, fish"));
+    assert!(text(&output.stderr).contains("bash, zsh, fish, powershell"));
 }
 
 /// The README starts with `gico --backend llamacpp models`, before any model

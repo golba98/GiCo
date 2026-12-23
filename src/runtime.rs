@@ -50,7 +50,7 @@ pub fn gather_usage(root: &Path, target: &str, _built_exe: Option<&Path>) -> Usa
             if line.len() > 300 || line.chars().any(char::is_control) {
                 continue;
             }
-            let Some(words) = shlex::split(line.trim_matches('`')) else {
+            let Some(words) = crate::platform::words(line.trim_matches('`')) else {
                 continue;
             };
             let Some(index) = words.iter().position(|word| {
@@ -75,7 +75,7 @@ pub fn gather_usage(root: &Path, target: &str, _built_exe: Option<&Path>) -> Usa
                 let path = Path::new(arg);
                 !path.is_absolute()
                     && !arg.starts_with('-')
-                    && arg.contains('/')
+                    && arg.contains(std::path::is_separator)
                     && path.components().all(|part| {
                         matches!(part, std::path::Component::CurDir)
                             || matches!(part, std::path::Component::Normal(name)

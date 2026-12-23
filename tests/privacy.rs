@@ -266,9 +266,9 @@ fn gico(dir: &Path, model: &Model, backend: &str) -> CommandBuilder {
         cmd.args(["--endpoint", &model.endpoint, "--model", "fixture"]);
     }
     cmd.env("GICO_TEST_OPENAI_ENDPOINT", &model.endpoint);
-    cmd.env("HOME", dir);
-    cmd.env("XDG_DATA_HOME", dir.join(".data"));
-    cmd.env("XDG_CONFIG_HOME", dir.join(".settings"));
+    for (name, value) in support::home_settings(dir) {
+        cmd.env(name, value);
+    }
     cmd.env("NO_COLOR", "1");
     cmd.env("SHELL", "/bin/sh");
     cmd.env_remove("GICO_MOCK_COMMAND");
@@ -291,6 +291,9 @@ fn assert_no_secrets(received: &[String]) {
     }
 }
 
+// On Windows a command writes to the console itself and GiCo never sees its
+// errors: see `a_failure_on_windows_sends_only_the_exit_code`.
+#[cfg(unix)]
 #[test]
 fn a_local_model_gets_error_output_without_the_secrets() {
     let dir = folder();
@@ -352,6 +355,9 @@ fn file_excerpts_and_the_request_are_cleaned_too() {
     assert_no_secrets(&received);
 }
 
+// On Windows a command writes to the console itself and GiCo never sees its
+// errors: see `a_failure_on_windows_sends_only_the_exit_code`.
+#[cfg(unix)]
 #[test]
 fn openai_gets_error_output_only_after_a_yes() {
     for agree in [false, true] {
@@ -394,15 +400,46 @@ fn openai_gets_error_output_only_after_a_yes() {
     }
 }
 
+#[cfg(windows)] // Elsewhere GiCo reads the errors: see the two tests above.
+#[test]
+fn a_failure_on_windows_sends_only_the_exit_code() {
+    for backend in ["ollama", "openai"] {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "@echo connecting to staging password=hunter2 1>&2\r\n@exit /b 4\r\n";
+        std::fs::write(dir.path().join("deploy.cmd"), script).unwrap();
+        let model = Model::start(&[shell(r".\deploy.cmd"), shell("echo finished")]);
+        let mut cmd = gico(dir.path(), &model, backend);
+        cmd.arg("publish the site to staging");
+        let mut session = spawn_pty(cmd);
+        expect(&session, "c cancel");
+        session.send("\r");
+        expect(&session, "exited with code 4");
+        let shown = expect(&session, "c cancel");
+        assert!(!shown.contains("y/N"), "{shown:?}");
+        assert_eq!(model.received().len(), 1, "nothing is sent by itself");
+        session.send("r");
+        expect(&session, "Refine ›");
+        session.send("only say finished\r");
+        expect(&session, "echo finished");
+        expect(&session, "c cancel");
+        session.send("c");
+        session.wait();
+        let received = model.received();
+        assert_eq!(received.len(), 2);
+        assert!(received[1].contains("only say finished"));
+        assert!(received[1].contains("exited with code 4"));
+        assert!(!received[1].contains("connecting"), "{}", received[1]);
+        assert_no_secrets(&received);
+    }
+}
+
 fn run(dir: &Path, model: &Model, arguments: &[&str]) -> (String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_gico"))
         .args(["--no-cache", "--backend", "openai"])
         .args(arguments)
         .current_dir(dir)
         .env("GICO_TEST_OPENAI_ENDPOINT", &model.endpoint)
-        .env("HOME", dir)
-        .env("XDG_DATA_HOME", dir.join(".data"))
-        .env("XDG_CONFIG_HOME", dir.join(".settings"))
+        .envs(support::home_settings(dir))
         .env_remove("GICO_MOCK_COMMAND")
         .env_remove("OPENAI_API_KEY")
         .output()
@@ -434,7 +471,10 @@ fn openai_is_only_named_when_something_was_sent() {
     let dir = folder();
     let model = Model::start(&[shell("sh deploy.sh")]);
     let (stdout, stderr) = run(dir.path(), &model, &["list files in this directory"]);
-    assert!(stdout.contains("ls -la"), "{stdout}");
+    assert!(
+        stdout.contains(support::pick("ls -la", "Get-ChildItem -Force")),
+        "{stdout}"
+    );
     assert!(!stderr.contains("OpenAI"), "{stderr}");
     assert!(model.received().is_empty());
 }

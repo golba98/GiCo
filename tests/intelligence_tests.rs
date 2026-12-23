@@ -28,19 +28,6 @@ fn write(dir: &Path, name: &str, contents: &str) {
     std::fs::write(p, contents).unwrap();
 }
 
-fn write_exec(dir: &Path, name: &str) {
-    let p = dir.join(name);
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(&p, "binary").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-}
-
 fn plan_in(dir: &Path, request: &str) -> Option<plan::Plan> {
     let raw = engine().scan(dir).unwrap();
     plan::plan(&raw, request)
@@ -106,10 +93,14 @@ fn cmake_valid_custom_named_build_dir_is_preferred() {
             &tmp.path().display().to_string(),
         ),
     );
-    write_exec(tmp.path(), "build-gico-test/myapp");
+    support::make_program(tmp.path(), "build-gico-test/myapp");
     let p = plan_in(tmp.path(), "compile and run this project").expect("plan");
     assert_eq!(
-        p.command, "cmake --build build-gico-test && ./build-gico-test/myapp",
+        p.command,
+        support::pick(
+            "cmake --build build-gico-test && ./build-gico-test/myapp",
+            r"cmake --build build-gico-test; if ($?) { .\build-gico-test\myapp.exe }"
+        ),
         "got: {}",
         p.command
     );
@@ -188,10 +179,13 @@ fn cmake_executable_in_subdirectory_is_found() {
         "build/CMakeCache.txt",
         &cache_txt(tmp.path(), "build", &tmp.path().display().to_string()),
     );
-    write_exec(tmp.path(), "build/tools/mytool");
+    support::make_program(tmp.path(), "build/tools/mytool");
     let p = plan_in(tmp.path(), "run this").expect("plan");
     assert!(
-        p.command.contains("./build/tools/mytool"),
+        p.command.contains(support::pick(
+            "./build/tools/mytool",
+            r".\build\tools\mytool.exe"
+        )),
         "subdir executable must be found: {}",
         p.command
     );
@@ -246,7 +240,7 @@ fn build_and_run_uses_verified_sample_input_from_readme() {
         "build/CMakeCache.txt",
         &cache_txt(tmp.path(), "build", &tmp.path().display().to_string()),
     );
-    write_exec(tmp.path(), "build/myapp");
+    support::make_program(tmp.path(), "build/myapp");
     let p = plan_in(tmp.path(), "compile and run this project").expect("plan");
     assert!(
         p.command.contains("assets/samples/tester.png"),
@@ -371,9 +365,11 @@ fn general_planners_use_installed_tools() {
     write(tmp.path(), "a.txt", "x");
 
     let p = plan_in(tmp.path(), "what's using port 3000?").expect("plan");
-    assert!(p.command.contains(":3000"), "got: {}", p.command);
+    let port = support::pick(":3000", "-LocalPort 3000");
+    assert!(p.command.contains(port), "got: {}", p.command);
     assert!(
-        p.command.contains("ss")
+        cfg!(windows)
+            || p.command.contains("ss")
             || p.command.contains("lsof")
             || p.command.contains("netstat")
             || p.command.contains("/proc/net"),
@@ -383,31 +379,42 @@ fn general_planners_use_installed_tools() {
 
     let p = plan_in(tmp.path(), "show me the largest files").expect("plan");
     assert!(
-        p.command.contains("sort"),
+        p.command.to_lowercase().contains("sort"),
         "size-aware sort expected: {}",
         p.command
     );
 
     let p = plan_in(tmp.path(), "what's in this directory?").expect("plan");
-    assert_eq!(p.command, "ls -la");
+    let list = support::pick("ls -la", "Get-ChildItem -Force");
+    assert_eq!(p.command, list);
 
     let p = plan_in(tmp.path(), "find all cpp files").expect("plan");
     assert!(
-        p.command.contains("find . -type f -name '*.cpp'"),
+        p.command.contains(support::pick(
+            "find . -type f -name '*.cpp'",
+            "Get-ChildItem -Recurse -File -Include '*.cpp'"
+        )),
         "got: {}",
         p.command
     );
 
     let p = plan_in(tmp.path(), "how much disk space is left").expect("plan");
-    assert_eq!(p.command, "df -h");
+    let disks = support::pick("df -h", "Get-PSDrive -PSProvider FileSystem");
+    assert_eq!(p.command, disks);
 
     let p = plan_in(tmp.path(), "check memory usage").expect("plan");
-    assert_eq!(p.command, "free -h");
+    let expected = match gico::platform::SYSTEM {
+        gico::platform::System::MacOs => "memory_pressure -Q",
+        gico::platform::System::Windows => "Get-CimInstance Win32_OperatingSystem",
+        _ => "free -h",
+    };
+    assert!(p.command.starts_with(expected), "got: {}", p.command);
 
     let p = plan_in(tmp.path(), "install htop").expect("plan");
     assert!(p.command.ends_with("install htop"), "got: {}", p.command);
     assert!(
-        ["dnf", "apt", "pacman", "zypper", "apk"]
+        // macOS has none of its own. There it is Homebrew.
+        ["dnf", "apt", "pacman", "zypper", "apk", "brew", "winget", "scoop", "choco"]
             .iter()
             .any(|pm| p.command.contains(pm)),
         "native package manager expected: {}",
@@ -445,9 +452,10 @@ fn bare_cd_is_rejected_for_build_requests() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "main.cpp", "int main(){}");
     let raw = engine().scan(tmp.path()).unwrap();
-    let issues = verify::intent_issues("compile and run this C++ project", "cd /tmp");
+    let elsewhere = support::pick("cd /tmp", "cd $env:TEMP");
+    let issues = verify::intent_issues("compile and run this C++ project", elsewhere);
     assert!(!issues.is_empty(), "cd must be flagged for a build request");
-    let mut rep = verify::verify("cd /tmp", tmp.path(), &raw.entries);
+    let mut rep = verify::verify(elsewhere, tmp.path(), &raw.entries);
     rep.issues.extend(issues);
     assert_eq!(rep.verdict(), Verdict::Warning);
 }

@@ -1,109 +1,67 @@
-//! Compares a command with the request it should answer.
+//! Compares a command with the request it should answer. Each checker says what
+//! its commands do.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::lexer::{navigation_target, tokenize, Word};
-use super::parser::{parse, simple_commands};
-use super::programs::{base_name, unwrap, INTERPRETERS, SHELLS};
 use super::{Issue, Severity};
+use crate::intent::Intent;
 
-/// Each command in a line as plain text: its words without `sudo` and similar
-/// wrappers, and the files it writes.
-fn plain_commands(command: &str) -> Vec<(Vec<String>, Vec<String>)> {
-    let nodes = parse(command, 0).unwrap_or_default();
-    let mut commands = Vec::new();
-    simple_commands(&nodes, &mut commands);
-    commands
-        .iter()
-        .map(|c| {
-            (
-                unwrap(&c.words).words.iter().map(Word::text).collect(),
-                c.redirects
-                    .iter()
-                    .filter(|r| r.writes())
-                    .map(|r| r.target.text())
-                    .collect(),
-            )
-        })
-        .collect()
+/// One command in a line.
+pub struct Step {
+    /// The plain name of the program, or empty.
+    pub program: String,
+    pub args: Vec<String>,
+    /// It writes, deletes, installs or stops something.
+    pub changes: bool,
+    /// It only shows something.
+    pub looks: bool,
+    /// It builds something without starting it.
+    pub builds: bool,
+    /// Without arguments, it waits for the user to type something.
+    pub waits_for_input: bool,
 }
 
-/// Programs that wait for keys on the terminal behind stderr, or that start
-/// `less`, which does.
-const PAGERS: &[&str] = &[
-    "git",
-    "journalctl",
-    "less",
-    "man",
-    "more",
-    "most",
-    "nvim",
-    "vi",
-    "view",
-    "vim",
-];
-
-/// True if the command shows something page by page through `sudo`.
-pub(crate) fn pages_through_sudo(command: &str) -> bool {
-    let nodes = parse(command, 0).unwrap_or_default();
-    let mut commands = Vec::new();
-    simple_commands(&nodes, &mut commands);
-    commands.iter().any(|c| {
-        let found = unwrap(&c.words);
-        let words: Vec<String> = found.words.iter().map(Word::text).collect();
-        let Some((program, arguments)) = words.split_first() else {
-            return false;
-        };
-        let pages = match base_name(program) {
-            "systemctl" => arguments
-                .iter()
-                .find(|a| !a.starts_with('-'))
-                .is_none_or(|a| {
-                    matches!(a.as_str(), "status" | "show" | "cat" | "help")
-                        || a.starts_with("list-")
-                }),
-            name => PAGERS.contains(&name),
-        };
-        pages && found.wrappers.iter().any(|w| w == "sudo")
-    })
+/// What the comparison needs to know about a command.
+pub struct Facts {
+    pub steps: Vec<Step>,
+    pub words: Vec<String>,
+    /// It only changes to another folder, which exists.
+    pub navigates: bool,
 }
 
 /// Programs that only show something.
-const LOOKS: &[&str] = &[
+pub const LOOKS: &[&str] = &[
     "cat", "cd", "date", "df", "du", "echo", "file", "find", "grep", "head", "less", "ls", "more",
     "printf", "ps", "pwd", "stat", "tail", "tree", "wc", "which", "whoami",
 ];
 
 /// Programs that build something without starting it.
-const BUILDERS: &[&str] = &[
+pub const BUILDERS: &[&str] = &[
     "ar", "c++", "cc", "clang", "clang++", "cmake", "g++", "gcc", "javac", "ld", "meson", "mkdir",
     "ninja", "tsc",
 ];
 
-/// True when this command is known to write, delete, install or stop something.
-fn changes_something(words: &[String], written: &[String]) -> bool {
-    let harmless = |file: &String| {
-        matches!(
-            file.as_str(),
-            "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty"
-        )
-    };
-    if !written.iter().all(harmless) {
-        return true;
-    }
-    let Some((program, args)) = words.split_first() else {
-        return false;
-    };
+/// Places that keep nothing of what is written to them.
+pub fn is_no_file(file: &str) -> bool {
+    matches!(
+        file.to_ascii_lowercase().as_str(),
+        "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty" | "nul" | "con" | "$null"
+    )
+}
+
+/// True when this program is known to write, delete, install or stop something.
+/// `program` is its plain name.
+pub fn program_changes(program: &str, args: &[String]) -> bool {
     let short = |flag: char| {
         args.iter()
             .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(flag))
     };
     let any = |list: &[&str]| args.iter().any(|a| list.contains(&a.as_str()));
-    match base_name(program) {
+    match program {
         "rm" | "rmdir" | "mv" | "cp" | "touch" | "chmod" | "chown" | "chgrp" | "kill" | "pkill"
         | "killall" | "dd" | "mkdir" | "install" | "ln" | "truncate" | "shred" | "reboot"
         | "shutdown" | "poweroff" => true,
-        "tee" => !args.iter().all(|a| a.starts_with('-') || harmless(a)),
+        "tee" => !args.iter().all(|a| a.starts_with('-') || is_no_file(a)),
         "sed" | "perl" => short('i') || args.iter().any(|a| a.starts_with("--in-place")),
         "sort" => short('o') || args.iter().any(|a| a.starts_with("--output")),
         "fuser" => short('k'),
@@ -112,7 +70,10 @@ fn changes_something(words: &[String], written: &[String]) -> bool {
                 || args
                     .iter()
                     .position(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"))
-                    .is_some_and(|i| changes_something(&args[i + 1..], &[]))
+                    .and_then(|i| args[i + 1..].split_first())
+                    .is_some_and(|(program, args)| {
+                        program_changes(&crate::platform::program_name(program), args)
+                    })
         }
         "git" => {
             let mut args = args.iter().map(String::as_str);
@@ -170,12 +131,6 @@ fn changes_something(words: &[String], written: &[String]) -> bool {
         "docker" | "podman" => any(&[
             "rm", "rmi", "stop", "kill", "restart", "start", "run", "prune", "down", "up", "push",
         ]),
-        shell if SHELLS.contains(&shell) => args.windows(2).any(|pair| {
-            pair[0] == "-c"
-                && plain_commands(&pair[1])
-                    .iter()
-                    .any(|(words, written)| changes_something(words, written))
-        }),
         _ => false,
     }
 }
@@ -272,8 +227,7 @@ fn only_asks_to_look(request: &str) -> bool {
 }
 
 /// True for commands like `cargo test --test basic` for "tests/basic.rs".
-fn names_without_extension(request: &str, command: &str) -> bool {
-    let words = tokenize(command);
+fn names_without_extension(request: &str, words: &[String]) -> bool {
     crate::constraints::requested_files(request)
         .iter()
         .all(|file| {
@@ -288,18 +242,13 @@ fn names_without_extension(request: &str, command: &str) -> bool {
 /// a request is only a guess, so a mismatch is a Warning. The exception is a
 /// request that only asks to look: a command that changes something then needs
 /// a typed `yes`.
-pub fn intent_issues(request: &str, command: &str) -> Vec<Issue> {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    intent_issues_at(crate::intent::classify_str(request), request, command, &cwd)
-}
-
-pub(crate) fn intent_issues_at(
-    intent: crate::intent::Intent,
+pub fn issues(
+    intent: Intent,
     request: &str,
     command: &str,
     cwd: &Path,
+    facts: &Facts,
 ) -> Vec<Issue> {
-    use crate::intent::Intent;
     let mismatch = |message: &str, suggestion: Option<&str>| {
         vec![Issue {
             severity: Severity::Warning,
@@ -307,7 +256,7 @@ pub(crate) fn intent_issues_at(
             suggestion: suggestion.map(str::to_owned),
         }]
     };
-    let commands = plain_commands(command);
+    let steps = &facts.steps;
     let looks_only = only_asks_to_look(request)
         || matches!(
             intent,
@@ -321,11 +270,7 @@ pub(crate) fn intent_issues_at(
                 | Intent::MemoryInfo
                 | Intent::DiskUsage
         );
-    if looks_only
-        && commands
-            .iter()
-            .any(|(words, written)| changes_something(words, written))
-    {
+    if looks_only && steps.iter().any(|step| step.changes) {
         return vec![Issue {
             severity: Severity::Confirm,
             message: "the request only asks to look, but this command changes something".into(),
@@ -337,7 +282,7 @@ pub(crate) fn intent_issues_at(
         Intent::Build | Intent::BuildAndRun | Intent::Run | Intent::Test | Intent::Clean
     );
     if intent == Intent::NavigateDir {
-        return if navigation_target(command, cwd).is_some() {
+        return if facts.navigates {
             Vec::new()
         } else {
             mismatch(
@@ -350,7 +295,7 @@ pub(crate) fn intent_issues_at(
         let names_a_file = !matches!(intent, Intent::Explain | Intent::RepairCommand)
             && !request.to_ascii_lowercase().contains("extension")
             && !crate::constraints::preserves_files(request, command)
-            && !names_without_extension(request, command);
+            && !names_without_extension(request, &facts.words);
         return if names_a_file {
             mismatch(
                 "command does not address the requested literal file",
@@ -360,15 +305,15 @@ pub(crate) fn intent_issues_at(
             Vec::new()
         };
     }
-    if let [(words, _)] = &commands[..] {
-        let program = words.first().map_or("", |p| base_name(p));
+    if let [step] = &steps[..] {
+        let program = step.program.as_str();
         if program == "cd" {
             return mismatch(
                 "irrelevant to the request: 'cd' does not build or run anything (and a subprocess cannot change your shell's directory)",
                 Some("use the detected build system instead"),
             );
         }
-        if words.len() == 1 && (SHELLS.contains(&program) || INTERPRETERS.contains(&program)) {
+        if step.args.is_empty() && step.waits_for_input {
             return mismatch(
                 &format!(
                     "irrelevant to the request: '{program}' alone does not build or run anything"
@@ -377,24 +322,20 @@ pub(crate) fn intent_issues_at(
             );
         }
     }
-    let only = |list: &[&str], words: &[String]| {
-        words
-            .first()
-            .is_none_or(|program| list.contains(&base_name(program)))
-    };
-    if commands.iter().all(|(words, _)| only(LOOKS, words)) {
+    if steps.iter().all(|step| step.looks) {
         return mismatch(
             "command does not build or run anything — it does not address the request",
             Some("use the detected build system / preferred build command"),
         );
     }
     // "build AND run" requests must contain a run step, not only build steps.
-    let starts_the_program = |words: &[String]| {
-        let Some((program, args)) = words.split_first() else {
+    let starts_the_program = |step: &Step| {
+        if step.program.is_empty() {
             return false;
-        };
+        }
+        let args = &step.args;
         let sub = args.first().map(String::as_str);
-        match base_name(program) {
+        match step.program.as_str() {
             "cargo" | "go" | "dotnet" | "just" => sub == Some("run"),
             "make" => {
                 sub == Some("run")
@@ -416,11 +357,10 @@ pub(crate) fn intent_issues_at(
                 })
             }
             "python" | "python3" | "node" => args.first().is_some_and(|s| cwd.join(s).is_file()),
-            _ => !only(LOOKS, words) && !only(BUILDERS, words),
+            _ => !step.looks && !step.builds,
         }
     };
-    if intent == Intent::BuildAndRun && !commands.iter().any(|(words, _)| starts_the_program(words))
-    {
+    if intent == Intent::BuildAndRun && !steps.iter().any(starts_the_program) {
         return mismatch(
             "request asks to build AND run, but this command only builds — it does not address the request",
             Some("append the run step, e.g. '&& ./<executable>' with a real target"),

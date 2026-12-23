@@ -288,7 +288,7 @@ pub(crate) fn navigates(request: &str, cwd: &Path) -> bool {
         return false;
     }
     is_home_destination(destination)
-        || lower.contains('/')
+        || lower.contains(std::path::is_separator)
         || lower.starts_with(['~', '.'])
         || words.iter().any(|word| {
             matches!(

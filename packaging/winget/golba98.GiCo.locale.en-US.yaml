@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: golba98.GiCo
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: golba98
+PublisherUrl: https://github.com/golba98
+PublisherSupportUrl: https://github.com/golba98/GiCo/issues
+PackageName: GiCo
+PackageUrl: https://github.com/golba98/GiCo
+License: MIT AND Apache-2.0
+LicenseUrl: https://github.com/golba98/GiCo/blob/main/LICENSE
+ShortDescription: Turns plain English into a PowerShell command, checks it, and runs it after you approve it.
+Moniker: gico
+Tags:
+  - ai
+  - cli
+  - ollama
+  - powershell
+  - terminal
+ReleaseNotesUrl: https://github.com/golba98/GiCo/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

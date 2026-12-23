@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::platform::{shell_path, System, SYSTEM};
+
 /// Verified environment facts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Environment {
@@ -39,43 +41,18 @@ const RUNTIMES: &[&str] = &[
 ];
 const PKG_MANAGERS: &[&str] = &[
     "cargo", "pip3", "npm", "pnpm", "yarn", "bun", "dotnet", "apt", "dnf", "yum", "pacman", "go",
+    "winget", "scoop", "choco",
 ];
 
 /// True if `name` resolves to an executable file somewhere on PATH.
 pub fn on_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| is_executable(&dir.join(name)))
-}
-
-fn is_executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        match std::fs::metadata(p) {
-            Ok(md) => md.is_file() && md.permissions().mode() & 0o111 != 0,
-            Err(_) => false,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        p.is_file()
-    }
-}
-
-fn os_name() -> String {
-    if let Ok(data) = std::fs::read_to_string("/etc/os-release") {
-        for line in data.lines() {
-            if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
-                return v.trim_matches('"').to_string();
-            }
-        }
-    }
-    format!("{} Linux", std::env::consts::OS)
+    crate::platform::find_program(Path::new(""), name).is_some()
 }
 
 fn shell_name() -> String {
+    if SYSTEM == System::Windows {
+        return basename(&shell_path().with_extension(""));
+    }
     std::env::var("SHELL")
         .ok()
         .and_then(|s| {
@@ -96,7 +73,7 @@ pub fn collect(cwd: &Path) -> Environment {
             .collect()
     };
     Environment {
-        os: os_name(),
+        os: crate::platform::os_name(),
         arch: std::env::consts::ARCH.to_string(),
         shell: shell_name(),
         cwd: cwd.to_path_buf(),

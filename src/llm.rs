@@ -2,6 +2,7 @@
 //! and llama.cpp server / any OpenAI-compatible endpoint
 //! (`/v1/chat/completions`). An explicit model takes precedence over local Ollama discovery.
 
+use crate::platform::{System, SYSTEM};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +209,9 @@ impl LlmClient {
         // A connection that cannot be made can also end with a timeout.
         if error.is_connect() {
             let advice = match self.backend {
+                Backend::Ollama if SYSTEM == System::Windows => {
+                    "is not running at {}. Open Ollama from the Start menu, or start it with: ollama serve"
+                }
                 Backend::Ollama => "is not running at {}. Start it with: ollama serve",
                 Backend::OpenAiCompatible => {
                     "is not running at {}. Start it with: llama-server -m MODEL.gguf"

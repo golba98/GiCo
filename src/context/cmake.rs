@@ -7,9 +7,11 @@
 //! configuration is never selected automatically.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::env::consts::EXE_SUFFIX;
 use std::path::{Component, Path, PathBuf};
 
 use super::fs::{inside, is_sensitive, read_text};
+use crate::platform::{System, SYSTEM};
 
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +43,7 @@ fn cache_value(cache: &str, key: &str) -> Option<String> {
 /// lexical path when it does not exist (e.g. a renamed-away old location).
 fn canon(p: &str) -> PathBuf {
     let pb = PathBuf::from(p);
-    pb.canonicalize().unwrap_or(pb)
+    crate::platform::canonicalize(&pb).unwrap_or(pb)
 }
 
 /// Inspect one build directory. `project_root` is the current source root.
@@ -192,7 +194,6 @@ pub fn executable_targets(project_root: &Path) -> Vec<String> {
 /// Returns the path relative to the project root, e.g. "build/it-pixel-cli".
 pub fn find_built_executable(project_root: &Path, build_dir: &str, target: &str) -> Option<String> {
     use std::collections::VecDeque;
-    use std::os::unix::fs::PermissionsExt;
 
     let build = project_root.join(build_dir);
     if !inside(project_root, &build) {
@@ -201,10 +202,8 @@ pub fn find_built_executable(project_root: &Path, build_dir: &str, target: &str)
     let mut queue = VecDeque::from([(build, 0)]);
     let mut remaining = 4_096;
     while let Some((dir, depth)) = queue.pop_front() {
-        let candidate = dir.join(target);
-        if std::fs::symlink_metadata(&candidate)
-            .is_ok_and(|md| md.is_file() && md.permissions().mode() & 0o111 != 0)
-        {
+        let candidate = dir.join(format!("{target}{EXE_SUFFIX}"));
+        if !candidate.is_symlink() && crate::platform::is_program(&candidate) {
             return candidate
                 .strip_prefix(project_root)
                 .ok()?
@@ -234,6 +233,26 @@ pub fn find_built_executable(project_root: &Path, build_dir: &str, target: &str)
         queue.extend(children.into_iter().map(|path| (path, depth + 1)));
     }
     None
+}
+
+/// The folder inside each target's folder where this build puts programs. Visual
+/// Studio, which CMake uses on Windows unless told otherwise, has one for each
+/// kind of build.
+pub fn kind_of_build(project_root: &Path, build_dir: &str) -> Option<&'static str> {
+    if SYSTEM != System::Windows {
+        return None;
+    }
+    let cache = read_text(
+        &project_root.join(build_dir).join("CMakeCache.txt"),
+        2_000_000,
+    );
+    let generator = match cache {
+        Ok(cache) => cache_value(&cache, "CMAKE_GENERATOR:INTERNAL"),
+        Err(_) => std::env::var("CMAKE_GENERATOR").ok(),
+    };
+    generator
+        .is_none_or(|name| name.starts_with("Visual Studio") || name.contains("Multi-Config"))
+        .then_some("Debug")
 }
 
 /// Choose the build directory for planning: a valid existing tree when one
@@ -445,7 +464,7 @@ fn collect_evidence(root: &Path, dir: &Path, depth: usize, evidence: &mut Target
         return;
     }
     let file = dir.join("CMakeLists.txt");
-    let Ok(real_dir) = dir.canonicalize() else {
+    let Ok(real_dir) = crate::platform::canonicalize(dir) else {
         return;
     };
     if !evidence.visited.insert(real_dir) {

@@ -1,12 +1,12 @@
 //! Private project maps. File identity distinguishes worktrees and survives a rename on the same filesystem.
 use super::{cmake, fs, RawScan};
-use crate::{config, intent};
+use crate::platform::comparable;
+use crate::{config, intent, platform};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     io,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -27,13 +27,6 @@ const MANIFESTS: &[&str] = &[
     "Makefile",
     ".git",
 ];
-fn data() -> io::Result<PathBuf> {
-    Ok(std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or(config::home()?.join(".local/share"))
-        .join("gico"))
-}
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -41,8 +34,16 @@ fn now() -> u64 {
         .as_secs()
 }
 fn identity(p: &Path) -> io::Result<String> {
-    let m = p.metadata()?;
-    Ok(format!("{:x}-{:x}", m.dev(), m.ino()))
+    let id = platform::file_id(p)?;
+    Ok(format!("{:x}-{:x}", id.volume, id.index))
+}
+/// Seconds since 1970, or before it as a negative number.
+fn modified(metadata: &std::fs::Metadata) -> Option<i64> {
+    let time = metadata.modified().ok()?;
+    Some(match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.as_secs() as i64,
+        Err(before) => -(before.duration().as_secs() as i64),
+    })
 }
 fn manifest(p: &Path) -> bool {
     MANIFESTS.iter().any(|name| {
@@ -58,18 +59,8 @@ fn write<T: Serialize>(p: &Path, v: &T) -> io::Result<()> {
     config::private_write(p, &serde_json::to_vec_pretty(v)?)
 }
 fn lock(dir: &Path) -> io::Result<std::fs::File> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join(".lock"))?;
+    platform::create_private_dir(dir)?;
+    let f = platform::open_private(&dir.join(".lock"))?;
     f.lock()?;
     Ok(f)
 }
@@ -123,8 +114,8 @@ fn signature(raw: &RawScan) -> String {
     }
     for path in manifests.chain(caches).chain(artifacts) {
         path.hash(&mut hash);
-        if let Ok(m) = path.symlink_metadata() {
-            (m.ino(), m.len(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
+        if let Ok(state) = platform::link_state(&path) {
+            (state.id.index, state.len, state.changed).hash(&mut hash);
         }
     }
     format!("{:x}", hash.finish())
@@ -143,7 +134,7 @@ pub fn observe(raw: &RawScan) -> io::Result<()> {
     if !manifest(root) {
         return Ok(());
     }
-    let dir = data()?;
+    let dir = platform::data_dir()?;
     let _lock = lock(&dir)?;
     let id = identity(root)?;
     let index = dir.join("locations.json");
@@ -168,7 +159,7 @@ fn facts(raw: &RawScan) -> Value {
     let sources:Vec<_>=raw.entries.iter().filter(|e|e.depth<3 && (MANIFESTS.contains(&e.name.as_str()) ||
         matches!(e.name.as_str(),"main.rs"|"main.py"|"__main__.py"|"main.cpp"|"index.ts"|"index.js"|"README.md")))
         .take(32).map(|e|json!({"path":e.path,"role":if MANIFESTS.contains(&e.name.as_str()) {"manifest"} else if e.name=="README.md" {"documentation"} else {"entrypoint candidate"},
-            "mtime":root.join(&e.path).metadata().ok().map(|m|m.mtime()),"bytes":e.size})).collect();
+            "mtime":root.join(&e.path).metadata().ok().and_then(|m|modified(&m)),"bytes":e.size})).collect();
     let purpose = project_purpose(root);
     let mut entries = Vec::new();
     if let Ok(text) = fs::read_text(&root.join("package.json"), 65536) {
@@ -183,7 +174,7 @@ fn facts(raw: &RawScan) -> Value {
                     if raw
                         .entries
                         .iter()
-                        .any(|e| e.path == p.trim_start_matches("./"))
+                        .any(|e| comparable(&e.path) == comparable(p.trim_start_matches("./")))
                     {
                         entries.push(json!({"path":p,"source":format!("package.json#{key}")}));
                     }
@@ -239,18 +230,21 @@ pub fn evidence(raw: &RawScan) -> Value {
     }
     let prefs = (|| -> io::Result<Preferences> {
         read(
-            &data()?
+            &platform::data_dir()?
                 .join("projects")
                 .join(identity(root)?)
                 .join("preferences.json"),
         )
     })();
-    let stored = data().ok().zip(identity(root).ok()).and_then(|(d, id)| {
-        checked_record(
-            &d.join("projects").join(id).join("context.json"),
-            &signature(raw),
-        )
-    });
+    let stored = platform::data_dir()
+        .ok()
+        .zip(identity(root).ok())
+        .and_then(|(d, id)| {
+            checked_record(
+                &d.join("projects").join(id).join("context.json"),
+                &signature(raw),
+            )
+        });
     let facts = stored
         .map(|mut record| record["facts"].take())
         .unwrap_or_else(|| facts(raw));
@@ -268,7 +262,7 @@ pub fn alias(root: &Path, alias: &str) -> io::Result<()> {
     {
         return Err(io::Error::other("supply an alias in a project root"));
     }
-    let dir = data()?;
+    let dir = platform::data_dir()?;
     let _lock = lock(&dir)?;
     let path = dir
         .join("projects")
@@ -297,7 +291,7 @@ fn session_path() -> Option<PathBuf> {
         return None;
     }
     Some(
-        data()
+        platform::data_dir()
             .ok()?
             .join("sessions")
             .join(format!("{}.json", name.replace('/', "-"))),
@@ -340,7 +334,7 @@ fn contains_name(request: &str, name: &str) -> bool {
 
 /// A bounded shared inventory for both project tasks and directory navigation.
 fn workspace_places(cwd: &Path) -> (Vec<PathBuf>, bool) {
-    let home = config::home().ok();
+    let home = platform::home().ok();
     let mut roots = Vec::new();
     if let Some(home) = &home {
         roots.push((home.join("Development"), 0));
@@ -379,7 +373,11 @@ fn workspace_places(cwd: &Path) -> (Vec<PathBuf>, bool) {
     }
     let mut pending: std::collections::VecDeque<_> = roots
         .into_iter()
-        .filter_map(|(root, depth)| root.canonicalize().ok().map(|path| (path, depth)))
+        .filter_map(|(root, depth)| {
+            crate::platform::canonicalize(&root)
+                .ok()
+                .map(|path| (path, depth))
+        })
         .collect();
     let mut visited = std::collections::BTreeSet::new();
     let mut places = Vec::new();
@@ -469,7 +467,7 @@ fn readme_purpose(root: &Path) -> Option<String> {
 }
 
 fn location_facts(path: &Path) -> LocationFacts {
-    let Some(base) = data()
+    let Some(base) = platform::data_dir()
         .ok()
         .zip(identity(path).ok())
         .map(|(dir, id)| dir.join("projects").join(id))
@@ -595,15 +593,21 @@ pub fn project_for(cwd: &Path, request: &str) -> Result<Option<PathBuf>, String>
         .iter()
         .any(|w| matches!(*w, "this" | "here" | "current"))
         && !requested.contains(" in /")
+        && !request
+            .split_once(" in ")
+            .is_some_and(|(_, place)| Path::new(place).has_root())
     {
         return Ok(ancestor_project(cwd));
     }
     if let Some((_, trailing)) = request.split_once(" in ") {
         let selected = trailing.trim().trim_matches(['\'', '"']);
-        if selected.starts_with('/') || selected.starts_with("./") || selected.starts_with("../") {
-            return cwd
-                .join(selected)
-                .canonicalize()
+        let below = selected
+            .strip_prefix("..")
+            .or_else(|| selected.strip_prefix('.'));
+        if Path::new(selected).has_root()
+            || below.is_some_and(|rest| rest.starts_with(std::path::is_separator))
+        {
+            return crate::platform::canonicalize(&cwd.join(selected))
                 .ok()
                 .filter(|p| p.is_dir())
                 .map(Some)
@@ -783,9 +787,9 @@ pub fn previous_directory(request: &str) -> bool {
 }
 
 pub fn resolve_directory(request: &str, cwd: &Path) -> Result<PathBuf, String> {
-    let home = config::home().map_err(|_| "home directory is unavailable")?;
+    let home = platform::home().map_err(|_| "home directory is unavailable")?;
     let actual = |path: PathBuf| {
-        path.canonicalize()
+        crate::platform::canonicalize(&path)
             .ok()
             .filter(|p| p.is_dir())
             .ok_or_else(|| "could not find the requested directory".to_owned())
@@ -812,40 +816,15 @@ pub fn resolve_directory(request: &str, cwd: &Path) -> Result<PathBuf, String> {
             label,
             "downloads" | "documents" | "desktop" | "pictures" | "music" | "videos"
         ) {
-            let key = if label == "downloads" {
-                "DOWNLOAD".into()
-            } else {
-                label.to_uppercase()
-            };
-            let cfg = std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".config"));
-            if let Ok(contents) = fs::read_text(&cfg.join("user-dirs.dirs"), 16384) {
-                if let Some(value) = contents
-                    .lines()
-                    .find_map(|l| l.strip_prefix(&format!("XDG_{key}_DIR=")))
-                {
-                    if let Some(value) =
-                        shlex::split(value).and_then(|mut v| (v.len() == 1).then(|| v.remove(0)))
-                    {
-                        let configured = value
-                            .strip_prefix("$HOME/")
-                            .map(|p| home.join(p))
-                            .unwrap_or_else(|| PathBuf::from(value));
-                        if configured.is_absolute() {
-                            return actual(configured);
-                        }
-                    }
-                }
-            }
-            let mut fallback = label.to_owned();
-            fallback[..1].make_ascii_uppercase();
-            return actual(home.join(fallback));
+            return actual(platform::user_folder(&home, label));
         }
-        if let Some(relative) = path.strip_prefix("~/") {
+        let in_home = path
+            .strip_prefix('~')
+            .and_then(|rest| rest.strip_prefix(std::path::is_separator));
+        if let Some(relative) = in_home {
             return actual(home.join(relative));
         }
-        if path.starts_with(['/', '.']) || cwd.join(path).is_dir() {
+        if path.starts_with('.') || Path::new(path).has_root() || cwd.join(path).is_dir() {
             return actual(cwd.join(path));
         }
     }
@@ -876,7 +855,7 @@ fn rank_locations(
     projects_only: bool,
 ) -> Result<PathBuf, String> {
     let (mut places, incomplete) = workspace_places(cwd);
-    if let Ok(dir) = data() {
+    if let Ok(dir) = platform::data_dir() {
         places.extend(
             read::<Locations>(&dir.join("locations.json"))
                 .unwrap_or_default()

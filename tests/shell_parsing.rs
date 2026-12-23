@@ -1,5 +1,8 @@
 //! Shell parser + path handling regression tests, including the exact
 //! failed directory: /home/example/Development/5-C++/4-IT Pixel Generator
+#![cfg(unix)] // These are commands for Bash, which GiCo does not use on Windows.
+
+mod support;
 
 use std::path::Path;
 
@@ -255,6 +258,11 @@ fn wallet_capitalization_regression_still_blocked() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "Wallet.cpp", "x");
     let r = check(tmp.path(), "g++ wallet.cpp -o out");
+    // Where the disk ignores case, the other spelling is the same file and works.
+    if support::ignores_case(tmp.path()) {
+        assert!(!r.has_errors(), "{:?}", r.issues);
+        return;
+    }
     assert_eq!(r.verdict(), Verdict::Blocked);
     assert!(r.errors().iter().any(|i| i.message.contains("Wallet.cpp")));
 }

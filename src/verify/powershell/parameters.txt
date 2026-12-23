@@ -1,0 +1,61 @@
+Remove-Item Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= Recurse Force Credential= Stream=
+Clear-Item Path=0 LiteralPath/PSPath/LP= Force Filter= Include= Exclude= Credential= Stream=
+Clear-Content Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= Force Credential= Stream=
+Set-Content Value=1 PassThru Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= Force Credential= NoNewline Encoding= AsByteStream Stream=
+Add-Content Value=1 PassThru Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= Force Credential= NoNewline Encoding= AsByteStream Stream=
+Get-Content ReadCount= TotalCount/First/Head= Tail/Last= Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= Force Credential= Delimiter= Wait Raw Encoding= AsByteStream Stream=
+Out-File FilePath/Path=0 LiteralPath/PSPath/LP= Encoding=1 Append Force NoClobber/NoOverwrite Width= NoNewline InputObject=
+Tee-Object InputObject= FilePath/Path=0 LiteralPath/PSPath/LP= Append Encoding= Variable=
+Export-Csv InputObject= Path=0 LiteralPath/PSPath/LP= Force NoClobber/NoOverwrite Encoding= Append Delimiter=1 UseCulture IncludeTypeInformation/ITI NoTypeInformation/NTI QuoteFields/QF= UseQuotes/UQ= NoHeader
+Export-Clixml Depth= Path=0 LiteralPath/PSPath/LP= InputObject= Force NoClobber/NoOverwrite Encoding=
+Import-Csv Delimiter=1 Path=0 LiteralPath/PSPath/LP= UseCulture Header= Encoding=
+Import-Clixml Path=0 LiteralPath/PSPath/LP= IncludeTotalCount Skip= First=
+New-Item Path=0 Name= ItemType/Type= Value/Target= Force Credential=
+Copy-Item Path=0 LiteralPath/PSPath/LP= Destination=1 Container Force Filter= Include= Exclude= Recurse PassThru Credential= FromSession= ToSession=
+Move-Item Path=0 LiteralPath/PSPath/LP= Destination=1 Force Filter= Include= Exclude= PassThru Credential=
+Rename-Item Path=0 LiteralPath/PSPath/LP= NewName=1 Force PassThru Credential=
+Set-Item Path=0 LiteralPath/PSPath/LP= Value=1 Force PassThru Filter= Include= Exclude= Credential= Stream=
+Get-Item Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= Force Credential= Stream=
+Get-ChildItem Path=0 LiteralPath/PSPath/LP= Filter=1 Include= Exclude= Recurse/s/r Depth= Force Name Attributes= FollowSymlink Directory/ad File/af Hidden/ah/h ReadOnly/ar System/as
+Test-Path Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= PathType/Type= IsValid Credential= OlderThan= NewerThan=
+Resolve-Path Path=0 LiteralPath/PSPath/LP= Relative RelativeBasePath= Force Credential=
+Convert-Path Path=0 LiteralPath/PSPath/LP= Force
+Join-Path Path/PSPath=0 ChildPath=1 AdditionalChildPath=2 Resolve Extension= Credential=
+Split-Path Path=0 LiteralPath/PSPath/LP= Qualifier NoQualifier Parent Leaf LeafBase Extension Resolve IsAbsolute Credential=
+Set-Location Path=0 LiteralPath/PSPath/LP= PassThru StackName=
+Push-Location Path=0 LiteralPath/PSPath/LP= PassThru StackName=
+Pop-Location PassThru StackName=
+Get-Location PSProvider= PSDrive= Stack StackName=
+Get-ItemProperty Path=0 LiteralPath/PSPath/LP= Name/PSProperty=1 Filter= Include= Exclude= Credential=
+Get-ItemPropertyValue Path=0 LiteralPath/PSPath/LP= Name/PSProperty=1 Filter= Include= Exclude= Credential=
+Set-ItemProperty Path=0 LiteralPath/PSPath/LP= Name/PSProperty=1 Value=2 InputObject= PassThru Force Filter= Include= Exclude= Credential=
+New-ItemProperty Path=0 LiteralPath/PSPath/LP= Name/PSProperty=1 PropertyType/Type= Value= Force Filter= Include= Exclude= Credential=
+Remove-ItemProperty Path=0 LiteralPath/PSPath/LP= Name/PSProperty=1 Force Filter= Include= Exclude= Credential=
+Clear-ItemProperty Path=0 LiteralPath/PSPath/LP= Name=1 PassThru Force Filter= Include= Exclude= Credential=
+Invoke-WebRequest UseBasicParsing Uri=0 HttpVersion= WebSession= SessionVariable/SV= AllowUnencryptedAuthentication Authentication= Credential= UseDefaultCredentials CertificateThumbprint= Certificate= SkipCertificateCheck SslProtocol= Token= UserAgent= DisableKeepAlive ConnectionTimeoutSeconds/TimeoutSec= OperationTimeoutSeconds= Headers= SkipHeaderValidation AllowInsecureRedirect MaximumRedirection= MaximumRetryCount= PreserveAuthorizationOnRedirect RetryIntervalSec= Method= CustomMethod/CM= PreserveHttpMethodOnRedirect UnixSocket= NoProxy Proxy= ProxyCredential= ProxyUseDefaultCredentials Body= Form= ContentType= TransferEncoding= InFile= OutFile= PassThru Resume SkipHttpErrorCheck
+Invoke-RestMethod FollowRelLink/FL MaximumFollowRelLink/ML= ResponseHeadersVariable/RHV= StatusCodeVariable= UseBasicParsing Uri=0 HttpVersion= WebSession= SessionVariable/SV= AllowUnencryptedAuthentication Authentication= Credential= UseDefaultCredentials CertificateThumbprint= Certificate= SkipCertificateCheck SslProtocol= Token= UserAgent= DisableKeepAlive ConnectionTimeoutSeconds/TimeoutSec= OperationTimeoutSeconds= Headers= SkipHeaderValidation AllowInsecureRedirect MaximumRedirection= MaximumRetryCount= PreserveAuthorizationOnRedirect RetryIntervalSec= Method= CustomMethod/CM= PreserveHttpMethodOnRedirect UnixSocket= NoProxy Proxy= ProxyCredential= ProxyUseDefaultCredentials Body= Form= ContentType= TransferEncoding= InFile= OutFile= PassThru Resume SkipHttpErrorCheck
+Compress-Archive Path=0 LiteralPath/PSPath= DestinationPath=1 CompressionLevel= Update Force PassThru
+Expand-Archive Path=0 LiteralPath/PSPath= DestinationPath=1 Force PassThru
+Get-Process Name/ProcessName=0 Id/PID= InputObject= IncludeUserName Module FileVersionInfo/FV/FVI
+Stop-Process Name/ProcessName= Id=0 InputObject=0 PassThru Force
+Start-Process FilePath/PSPath/Path=0 ArgumentList/Args=1 Credential/RunAs= WorkingDirectory= LoadUserProfile/Lup NoNewWindow/nnw PassThru RedirectStandardError/RSE= RedirectStandardInput/RSI= RedirectStandardOutput/RSO= Verb= WindowStyle= Wait UseNewEnvironment Environment=
+Invoke-Item Path=0 LiteralPath/PSPath/LP= Filter= Include= Exclude= Credential=
+Invoke-Expression Command=0
+Invoke-Command Session=0 ComputerName/Cn=0 Credential= Port= UseSSL ConfigurationName= ApplicationName= ThrottleLimit= ConnectionUri/URI/CU=0 AsJob InDisconnectedSession/Disconnected SessionName= HideComputerName/HCN JobName= ScriptBlock/Command=1 NoNewScope FilePath/PSPath=1 AllowRedirection SessionOption= Authentication= EnableNetworkAccess RunAsAdministrator HostName= UserName= KeyFilePath/IdentityFilePath= Subsystem= ConnectingTimeout= SSHTransport SSHConnection= Options= RemoteDebug InputObject= ArgumentList/Args= VMId/VMGuid=0 VMName= ContainerId= CertificateThumbprint=
+Start-Job DefinitionName=0 DefinitionPath=1 Type=2 Name= ScriptBlock/Command=0 Credential= FilePath=0 LiteralPath/PSPath/LP= Authentication= InitializationScript=1 WorkingDirectory= RunAs32 PSVersion= InputObject= ArgumentList/Args= ConnectingTimeout= Options=
+ForEach-Object InputObject= Begin= Process=0 End= RemainingScripts= MemberName=0 ArgumentList/Args= Parallel= ThrottleLimit= TimeoutSeconds= AsJob UseNewRunspace
+Where-Object InputObject= FilterScript=0 Property=0 Value=1 EQ/IEQ CEQ NE/INE CNE GT/IGT CGT LT/ILT CLT GE/IGE CGE LE/ILE CLE Like/ILike CLike NotLike/INotLike CNotLike Match/IMatch CMatch NotMatch/INotMatch CNotMatch Contains/IContains CContains NotContains/INotContains CNotContains In/IIn CIn NotIn/INotIn CNotIn Is IsNot Not
+Select-Object InputObject= Property=0 ExcludeProperty= ExpandProperty= Unique CaseInsensitive Last= First= Skip= SkipLast= Wait Index= SkipIndex=
+Sort-Object Stable Descending Unique Top= Bottom= InputObject= Property=0 Culture= CaseSensitive
+Select-String Culture= InputObject= Pattern=0 Path=1 LiteralPath/PSPath/LP= Raw SimpleMatch CaseSensitive Quiet List NoEmphasis Include= Exclude= NotMatch AllMatches Encoding= Context=
+Get-FileHash Path=0 LiteralPath/PSPath/LP=0 InputStream=0 Algorithm=1
+New-Object TypeName=0 ArgumentList/Args=1 Strict Property=
+Set-Alias Name=0 Value=1 Description= Option= PassThru Scope= Force
+New-Alias Name=0 Value=1 Description= Option= PassThru Scope= Force
+Set-Variable Name=0 Value=1 Include= Exclude= Description= Option= Force Visibility= PassThru Append Scope=
+New-Variable Name=0 Value=1 Description= Option= Visibility= Force PassThru Scope=
+Clear-Variable Name=0 Include= Exclude= Force PassThru Scope=
+Remove-Variable Name=0 Include= Exclude= Force Scope=
+Unblock-File Path=0 LiteralPath/PSPath/LP=
+Format-Hex Path=0 LiteralPath/PSPath/LP= InputObject= Encoding= Count= Offset= Raw
+Start-Transcript Path=0 LiteralPath/PSPath/LP=0 OutputDirectory=0 Append Force NoClobber/NoOverwrite IncludeInvocationHeader UseMinimalHeader

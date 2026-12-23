@@ -221,7 +221,13 @@ fn prompt_contains_verified_facts_and_request() {
     write(tmp.path(), "main.cpp", "int main(){}");
     let prompt = prompt_for(tmp.path(), "compile and run this C++ project");
     let (instructions, evidence) = prompt.split_once("Evidence: ").unwrap();
-    assert!(instructions.contains("Linux terminal action"));
+    let (name, hint) = match gico::platform::SYSTEM {
+        gico::platform::System::Linux => ("Linux", "Return JSON only"),
+        gico::platform::System::MacOs => ("macOS", "sed -i needs ''"),
+        gico::platform::System::Windows => ("Windows", "PowerShell"),
+    };
+    assert!(instructions.contains(&format!("{name} terminal action")));
+    assert!(instructions.contains(hint));
     assert!(instructions.contains("Use actual filenames"));
     assert!(instructions.contains("User: \"compile and run this C++ project\""));
     let facts: serde_json::Value = serde_json::from_str(evidence.trim()).unwrap();

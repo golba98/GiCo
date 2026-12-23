@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::platform::{System, SYSTEM};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileKind {
     Source,
@@ -119,7 +121,7 @@ const SENSITIVE_DIRS: &[&str] = &[
 ];
 
 const SENSITIVE_SUFFIXES: &[&str] = &[
-    ".pem", ".key", ".p12", ".pfx", ".crt", ".der", ".asc", ".gpg", ".env", ".secret",
+    ".pem", ".key", ".p12", ".pfx", ".ppk", ".crt", ".der", ".asc", ".gpg", ".env", ".secret",
 ];
 
 /// Beginnings of private key files, such as `id_rsa_work`.
@@ -192,7 +194,8 @@ pub fn is_sensitive(name: &str, is_dir: bool) -> bool {
     if SENSITIVE_NAMES.contains(&lower.as_str()) {
         return true;
     }
-    if lower.starts_with(".env") {
+    // The registry of a user of Windows, with its logs `ntuser.dat.LOG1`.
+    if lower.starts_with(".env") || lower.starts_with("ntuser.dat") {
         return true;
     }
     if SENSITIVE_SUFFIXES.iter().any(|s| lower.ends_with(s)) {
@@ -212,6 +215,10 @@ pub fn is_sensitive_path(path: &Path, is_dir: bool) -> bool {
     name.is_some_and(|name| {
         is_sensitive(&name, is_dir)
             || name.eq_ignore_ascii_case("config.json") && folder.is_some_and(|f| f == ".docker")
+            // Windows keeps saved logins and the keys for them in these.
+            || is_dir
+                && ["credentials", "protect", "vault"].contains(&name.to_lowercase().as_str())
+                && folder.is_some_and(|f| f.eq_ignore_ascii_case("Microsoft"))
     })
 }
 
@@ -243,6 +250,9 @@ pub fn classify(name: &str, is_dir: bool) -> FileKind {
     let lower = name.to_lowercase();
     let ext = lower.rsplit('.').next().unwrap_or("");
     match ext {
+        "ps1" | "psm1" | "bat" | "cmd" | "vb" | "fs" if SYSTEM == System::Windows => {
+            FileKind::Source
+        }
         "cpp" | "cc" | "cxx" | "c" | "rs" | "py" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "go"
         | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "sh" | "bash" | "zsh" | "pl" | "r"
         | "cs" | "scala" | "hs" => FileKind::Source,
@@ -267,12 +277,8 @@ pub fn classify(name: &str, is_dir: bool) -> FileKind {
 /// Read a regular text file without following a symlink at its final component.
 pub(crate) fn read_text(path: &Path, max_bytes: usize) -> std::io::Result<String> {
     use std::io::{Error, ErrorKind, Read};
-    use std::os::unix::fs::OpenOptionsExt;
 
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let file = crate::platform::open_to_read(path)?;
     if !file.metadata()?.is_file() {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -291,8 +297,8 @@ pub(crate) fn read_text(path: &Path, max_bytes: usize) -> std::io::Result<String
 }
 
 pub(crate) fn inside(root: &Path, path: &Path) -> bool {
-    root.canonicalize()
-        .and_then(|root| path.canonicalize().map(|path| path.starts_with(root)))
+    crate::platform::canonicalize(root)
+        .and_then(|root| crate::platform::canonicalize(path).map(|path| path.starts_with(root)))
         .unwrap_or(false)
 }
 

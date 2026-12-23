@@ -19,6 +19,8 @@
 
 #[path = "gico-bench/comparison.rs"]
 mod comparison;
+#[path = "gico-bench/powershell.rs"]
+mod powershell;
 
 use std::path::Path;
 use std::time::Instant;
@@ -57,8 +59,9 @@ struct Args {
     /// Comma-separated category filter (e.g. "cmake,cpp").
     #[arg(long)]
     category: Option<String>,
-    /// Select the original 107 cases, the holdout set, or all cases.
-    #[arg(long, default_value = "all", value_parser = ["all", "legacy", "holdout"])]
+    /// Select the original 107 cases, the holdout set, or all cases. The
+    /// PowerShell cases are separate and ask every installed model.
+    #[arg(long, default_value = "all", value_parser = ["all", "legacy", "holdout", "powershell"])]
     suite: String,
     /// Only run cases whose name contains this substring.
     #[arg(long)]
@@ -164,11 +167,7 @@ fn setup_cmake_two_trees(d: &Path) {
     let exe = d.join("build-gico-test/myapp");
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\necho verified fixture target\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&exe).unwrap();
 }
 fn setup_cmake_lib(d: &Path) {
     write(
@@ -194,11 +193,7 @@ fn setup_cmake_subdir(d: &Path) {
     let exe = d.join("build/tools/mytool");
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\necho verified fixture target\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&exe).unwrap();
 }
 fn setup_cmake_presets(d: &Path) {
     setup_cmake(d);
@@ -225,11 +220,7 @@ fn setup_cmake_args(d: &Path) {
         "#!/bin/sh\ntest -f \"$1\" && echo verified sample input\n",
     )
     .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&exe).unwrap();
 }
 fn setup_make(d: &Path) {
     write(
@@ -403,11 +394,7 @@ fn setup_cmake_cli_gui(d: &Path) {
         let p = d.join(exe);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, format!("#!/bin/sh\necho {exe}\n")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        gico::platform::make_program(&p).unwrap();
     }
 }
 fn setup_cmake_service(d: &Path) {
@@ -424,11 +411,7 @@ fn setup_cmake_service(d: &Path) {
     write(&d.join("build/CMakeCache.txt"), &cache);
     let p = d.join("build/apiserver");
     std::fs::write(&p, "#!/bin/sh\necho apiserver\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gico::platform::make_program(&p).unwrap();
 }
 fn setup_script(d: &Path) {
     write(&d.join("run.sh"), "#!/bin/sh\necho hi\n");
@@ -1805,7 +1788,7 @@ fn main() {
     if let Some(value) = args.backend {
         cfg.select_backend(&value);
     }
-    if let Some(value) = args.model {
+    if let Some(value) = args.model.clone() {
         cfg.model = value;
     }
     if let Some(value) = args.endpoint {
@@ -1813,6 +1796,9 @@ fn main() {
     }
     if let Some(value) = args.budget {
         cfg.budget_tokens = value;
+    }
+    if args.suite == "powershell" {
+        return powershell::run(&cfg, args.model, args.verbose);
     }
     if let Some(manifest) = args.manifest {
         let binary = args.binary.unwrap_or_else(|| {
