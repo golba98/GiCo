@@ -3,29 +3,29 @@
 <desc id="d">Three requests. "run this project" suggests cargo run, and Enter runs it. "show the last 3 commits" suggests git log. gico verify "rm -rf /" is blocked.</desc>
 <style>text{font:15px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace}
 @keyframes c1{0%,2.381%{transform:translateX(0);animation-timing-function:steps(23,end)}7.310%,100%{transform:translateX(207px)}}.c1{animation:c1 21s linear infinite}
-@keyframes s2{0%,0.000%{opacity:0}0.048%,8.976%{opacity:1}9.024%,100%{opacity:0}}.s2{animation:s2 21s linear infinite}
-@keyframes s3{0%,8.976%{opacity:0}9.024%,39.048%{opacity:1}39.095%,100%{opacity:0}}.s3{animation:s3 21s linear infinite}
-@keyframes s4{0%,8.976%{opacity:0}9.024%,39.048%{opacity:1}39.095%,100%{opacity:0}}.s4{animation:s4 21s linear infinite}
-@keyframes s5{0%,8.976%{opacity:0}9.024%,39.048%{opacity:1}39.095%,100%{opacity:0}}.s5{animation:s5 21s linear infinite}
-@keyframes s6{0%,18.500%{opacity:0}18.548%,39.048%{opacity:1}39.095%,100%{opacity:0}}.s6{animation:s6 21s linear infinite}
-@keyframes s7{0%,18.500%{opacity:0}18.548%,39.048%{opacity:1}39.095%,100%{opacity:0}}.s7{animation:s7 21s linear infinite}
-@keyframes s8{0%,19.929%{opacity:0}19.976%,39.048%{opacity:1}39.095%,100%{opacity:0}}.s8{animation:s8 21s linear infinite}
-@keyframes s9{0%,0.000%{opacity:0}0.048%,39.048%{opacity:1}39.095%,100%{opacity:0}}.s9{animation:s9 21s linear infinite}
+@keyframes s2{0.000%{opacity:1}8.976%,100%{opacity:0}}.s2{animation:s2 21s step-end infinite}
+@keyframes s3{0%{opacity:0}8.976%{opacity:1}39.048%,100%{opacity:0}}.s3{animation:s3 21s step-end infinite}
+@keyframes s4{0%{opacity:0}8.976%{opacity:1}39.048%,100%{opacity:0}}.s4{animation:s4 21s step-end infinite}
+@keyframes s5{0%{opacity:0}8.976%{opacity:1}39.048%,100%{opacity:0}}.s5{animation:s5 21s step-end infinite}
+@keyframes s6{0%{opacity:0}18.500%{opacity:1}39.048%,100%{opacity:0}}.s6{animation:s6 21s step-end infinite}
+@keyframes s7{0%{opacity:0}18.500%{opacity:1}39.048%,100%{opacity:0}}.s7{animation:s7 21s step-end infinite}
+@keyframes s8{0%{opacity:0}19.929%{opacity:1}39.048%,100%{opacity:0}}.s8{animation:s8 21s step-end infinite}
+@keyframes s9{0.000%{opacity:1}39.048%,100%{opacity:0}}.s9{animation:s9 21s step-end infinite}
 @keyframes c10{0%,41.905%{transform:translateX(0);animation-timing-function:steps(30,end)}48.333%,100%{transform:translateX(270px)}}.c10{animation:c10 21s linear infinite}
-@keyframes s11{0%,39.524%{opacity:0}39.571%,50.000%{opacity:1}50.048%,100%{opacity:0}}.s11{animation:s11 21s linear infinite}
-@keyframes s12{0%,50.000%{opacity:0}50.048%,69.524%{opacity:1}69.571%,100%{opacity:0}}.s12{animation:s12 21s linear infinite}
-@keyframes s13{0%,50.000%{opacity:0}50.048%,69.524%{opacity:1}69.571%,100%{opacity:0}}.s13{animation:s13 21s linear infinite}
-@keyframes s14{0%,58.095%{opacity:0}58.143%,69.524%{opacity:1}69.571%,100%{opacity:0}}.s14{animation:s14 21s linear infinite}
-@keyframes s15{0%,58.095%{opacity:0}58.143%,69.524%{opacity:1}69.571%,100%{opacity:0}}.s15{animation:s15 21s linear infinite}
-@keyframes s16{0%,58.095%{opacity:0}58.143%,69.524%{opacity:1}69.571%,100%{opacity:0}}.s16{animation:s16 21s linear infinite}
-@keyframes s17{0%,39.524%{opacity:0}39.571%,69.524%{opacity:1}69.571%,100%{opacity:0}}.s17{animation:s17 21s linear infinite}
+@keyframes s11{0%{opacity:0}39.524%{opacity:1}50.000%,100%{opacity:0}}.s11{animation:s11 21s step-end infinite}
+@keyframes s12{0%{opacity:0}50.000%{opacity:1}69.524%,100%{opacity:0}}.s12{animation:s12 21s step-end infinite}
+@keyframes s13{0%{opacity:0}50.000%{opacity:1}69.524%,100%{opacity:0}}.s13{animation:s13 21s step-end infinite}
+@keyframes s14{0%{opacity:0}58.095%{opacity:1}69.524%,100%{opacity:0}}.s14{animation:s14 21s step-end infinite}
+@keyframes s15{0%{opacity:0}58.095%{opacity:1}69.524%,100%{opacity:0}}.s15{animation:s15 21s step-end infinite}
+@keyframes s16{0%{opacity:0}58.095%{opacity:1}69.524%,100%{opacity:0}}.s16{animation:s16 21s step-end infinite}
+@keyframes s17{0%{opacity:0}39.524%{opacity:1}69.524%,100%{opacity:0}}.s17{animation:s17 21s step-end infinite}
 @keyframes c18{0%,72.381%{transform:translateX(0);animation-timing-function:steps(22,end)}77.095%,100%{transform:translateX(198px)}}.c18{animation:c18 21s linear infinite}
-@keyframes s19{0%,70.000%{opacity:0}70.048%,78.762%{opacity:1}78.810%,100%{opacity:0}}.s19{animation:s19 21s linear infinite}
-@keyframes s20{0%,78.762%{opacity:0}78.810%,99.524%{opacity:1}99.571%,100%{opacity:0}}.s20{animation:s20 21s linear infinite}
-@keyframes s21{0%,78.762%{opacity:0}78.810%,99.524%{opacity:1}99.571%,100%{opacity:0}}.s21{animation:s21 21s linear infinite}
-@keyframes s22{0%,78.762%{opacity:0}78.810%,99.524%{opacity:1}99.571%,100%{opacity:0}}.s22{animation:s22 21s linear infinite}
-@keyframes s23{0%,78.762%{opacity:0}78.810%,99.524%{opacity:1}99.571%,100%{opacity:0}}.s23{animation:s23 21s linear infinite}
-@keyframes s24{0%,70.000%{opacity:0}70.048%,99.524%{opacity:1}99.571%,100%{opacity:0}}.s24{animation:s24 21s linear infinite}
+@keyframes s19{0%{opacity:0}70.000%{opacity:1}78.762%,100%{opacity:0}}.s19{animation:s19 21s step-end infinite}
+@keyframes s20{0%{opacity:0}78.762%{opacity:1}99.524%,100%{opacity:0}}.s20{animation:s20 21s step-end infinite}
+@keyframes s21{0%{opacity:0}78.762%{opacity:1}99.524%,100%{opacity:0}}.s21{animation:s21 21s step-end infinite}
+@keyframes s22{0%{opacity:0}78.762%{opacity:1}99.524%,100%{opacity:0}}.s22{animation:s22 21s step-end infinite}
+@keyframes s23{0%{opacity:0}78.762%{opacity:1}99.524%,100%{opacity:0}}.s23{animation:s23 21s step-end infinite}
+@keyframes s24{0%{opacity:0}70.000%{opacity:1}99.524%,100%{opacity:0}}.s24{animation:s24 21s step-end infinite}
 @media (prefers-reduced-motion:reduce){g,rect{animation:none!important}.first,.still{opacity:1}.later,.cover{display:none}}</style>
 <rect x=".5" y=".5" width="839" height="289" rx="12" fill="#0C181F"/>
 <path d="M0 42V12A12 12 0 0 1 12 0H828A12 12 0 0 1 840 12V42Z" fill="#152832"/>

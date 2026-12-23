@@ -42,18 +42,7 @@
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Your request"] --> B{"Enough facts<br/>in the project?"}
-    B -- yes --> D["Command"]
-    B -- no --> C["Small local model"]
-    C --> D
-    D --> E["Checker"]
-    E --> F{"You decide"}
-    F -- approve --> G["It runs"]
-    F -- edit --> E
-    F -- refine --> C
-```
+<img src="docs/assets/how-it-works.svg" width="840" alt="Your request is matched with facts about the project. If they are not enough, a small model suggests a command. Every command goes through the checker, and runs only if you agree.">
 
 The model only ever suggests. GiCo checks its answer like any other command, and checks
 it again right before it runs.

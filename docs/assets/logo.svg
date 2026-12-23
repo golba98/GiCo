@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="GiCo">
-  <rect width="96" height="96" rx="22" fill="#10212B"/>
-  <path d="M25 30 43 48 25 66" fill="none" stroke="#4CC9D6" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M50 55 59 64 75 42" fill="none" stroke="#F2F6F7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x=".5" y=".5" width="95" height="95" rx="22" fill="#10212B" stroke="#2F4B58"/>
+  <path d="M19 33 34 48 19 63" fill="none" stroke="#4CC9D6" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 51 58 61 78 36" fill="none" stroke="#F2F6F7" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
